@@ -63,6 +63,7 @@ struct RecipeDetailView: View {
                 Button {
                     recipe.isFavorite.toggle()
                     recipe.modifiedAt = .now
+                    SyncService.shared.didSave(recipe: recipe)
                 } label: {
                     Label("Favorit", systemImage: recipe.isFavorite ? "star.fill" : "star")
                 }
@@ -88,6 +89,7 @@ struct RecipeDetailView: View {
         let event = CookEvent(date: .now)
         context.insert(event)
         event.recipe = recipe
+        SyncService.shared.didSave(cookEvent: event)
         justCooked = true
     }
 }

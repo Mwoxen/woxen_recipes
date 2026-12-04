@@ -101,6 +101,7 @@ struct RecipeListView: View {
     private func deleteRecipes(at offsets: IndexSet) {
         let visible = filteredRecipes
         for index in offsets {
+            SyncService.shared.didDelete(recipe: visible[index])
             context.delete(visible[index])
         }
     }
