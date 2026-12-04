@@ -5,7 +5,7 @@ import SwiftUI
 struct WoxenRecipesApp: App {
     var body: some Scene {
         WindowGroup {
-            RecipeListView()
+            RootView()
         }
         .modelContainer(for: [Recipe.self, CookEvent.self])
     }

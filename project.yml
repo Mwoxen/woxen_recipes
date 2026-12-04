@@ -28,4 +28,17 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-    scheme: {}
+    scheme:
+      testTargets:
+        - WoxenRecipesTests
+  WoxenRecipesTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - WoxenRecipesTests
+    dependencies:
+      - target: WoxenRecipes
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: dk.woxen.recipes.tests
