@@ -15,8 +15,8 @@ jobs:
       - name: Install XcodeGen and xcbeautify
         run: brew install xcodegen xcbeautify
 
-      - name: Xcode version
-        run: xcodebuild -version
+      - name: Select Xcode (same as the TestFlight workflow)
+        run: bash ci/select_xcode.sh
 
       - name: Generate Xcode project
         run: xcodegen generate

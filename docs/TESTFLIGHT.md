@@ -118,7 +118,7 @@ openssl x509 -inform DER -in distribution.cer -out distribution.pem
 
 # Lav en tilfældig adgangskode og vis den, så du kan gemme den
 # i din password-manager (du skal bruge den i trin 7).
-P12_PASSWORD="$(openssl rand -base64 24)"
+export P12_PASSWORD="$(openssl rand -base64 24)"
 echo "$P12_PASSWORD"
 
 # Pak certifikat + nøgle i en .p12 i det "gamle" format.
@@ -157,6 +157,9 @@ openssl pkcs12 -export \
 ## 5. App Store-provisioning profile
 
 > Lav profilen **efter** trin 1 – den skal indeholde iCloud og Push.
+> Har du lavet en profil, før iCloud og Push blev slået til, så lav en ny
+> (eller tryk **Edit** → **Save** på den gamle), download den igen og opdatér
+> secret'en `APPSTORE_PROVISIONING_PROFILE_BASE64` – ellers fejler arkiveringen.
 
 1. **Certificates, IDs & Profiles** → **Profiles** → **+**.
 2. Under **Distribution** vælg **App Store Connect** → **Continue**.
@@ -233,10 +236,14 @@ slet dem bagefter: `rm -f *.txt`.
 ## 8. Kør workflowet
 
 1. GitHub → fanen **Actions** → **TestFlight** i venstre side.
-2. **Run workflow** → vælg branch `main` → **Run workflow**.
+2. **Run workflow** → vælg branchen med koden → **Run workflow**.
+   Knappen vises kun, når `testflight.yml` ligger på repoets standard-branch
+   (Settings → General → Default branch).
    (Feltet *Xcode version* kan stå tomt – så bruges den nyeste Xcode på runneren.)
 3. Det tager ca. 10–15 minutter. Bliver det grønt, er buildet sendt til Apple.
    Du kan også starte workflowet ved at pushe et tag, fx `git tag v0.1.0 && git push origin v0.1.0`.
+   Tagget ændrer ikke versionsnummeret – det står som `MARKETING_VERSION` i `project.yml`.
+   Build-nummeret tælles automatisk op.
 
 Hver kørsel får automatisk et nyt build-nummer (`<kørselsnummer>.<forsøg>`), så
 du bare kan køre det igen. Loggene kan hentes under kørslen
@@ -258,17 +265,13 @@ du bare kan køre det igen. Loggene kan hentes under kørslen
 
 ## 9. TestFlight på begge telefoner
 
-**9a. Vent på behandling og svar på eksport-spørgsmålet**
+**9a. Vent på behandling**
 
 1. App Store Connect → **Apps** → **Opskrifter** → fanen **TestFlight**.
 2. Buildet vises efter 5–30 minutter (du får også en mail).
-3. Står der **Missing Compliance**, så klik **Manage** og svar, at appen kun
-   bruger standard-kryptering (HTTPS/iCloud) – vælg *"None of the algorithms
-   mentioned above"* – og gem.
-
-   Spørgsmålet kan fjernes permanent ved at sætte
-   `INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO` under app-targetets
-   `settings` i `project.yml`. Så springes det over for alle fremtidige builds.
+3. Eksport-spørgsmålet (*Missing Compliance*) er allerede besvaret, fordi
+   `ITSAppUsesNonExemptEncryption = NO` står i `project.yml`. Dukker det
+   alligevel op, så vælg *"None of the algorithms mentioned above"*.
 
 **9b. Inviter din kone som bruger i App Store Connect**
 
@@ -276,7 +279,7 @@ Interne testere skal være brugere på teamet i App Store Connect.
 
 1. **Users and Access** → **+**.
 2. Fornavn, efternavn og hendes Apple ID-e-mail.
-3. Rolle: **Customer Support** (eller **Developer**) – det er nok til TestFlight.
+3. Rolle: **Developer** (eller **Marketing**). *Customer Support* kan ikke være intern tester.
    Under **Apps** kan du begrænse adgangen til kun Opskrifter.
 4. **Invite**. Hun skal acceptere invitationen fra mailen.
 

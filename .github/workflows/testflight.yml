@@ -79,25 +79,7 @@ jobs:
       - name: Select Xcode
         env:
           REQUESTED_XCODE: ${{ inputs.xcode_version }}
-        run: |
-          if [ -n "$REQUESTED_XCODE" ]; then
-            XCODE_APP="/Applications/Xcode_${REQUESTED_XCODE}.app"
-            if [ ! -d "$XCODE_APP" ]; then
-              echo "::error::$XCODE_APP is not installed. Available:"; ls -d /Applications/Xcode*.app
-              exit 1
-            fi
-          else
-            # Newest stable (non-beta) Xcode_<x.y[.z]>.app on the image.
-            XCODE_APP=$(ls -d /Applications/Xcode_*.app | python3 -I -c '
-          import re, sys
-          apps = [l.strip() for l in sys.stdin if re.fullmatch(r"/Applications/Xcode_\d+(\.\d+)*\.app", l.strip())]
-          key = lambda p: [int(x) for x in re.search(r"Xcode_([\d.]+)\.app", p).group(1).split(".")]
-          print(max(apps, key=key))
-          ')
-          fi
-          echo "Using $XCODE_APP"
-          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
-          xcodebuild -version
+        run: bash ci/select_xcode.sh "$REQUESTED_XCODE"
 
       - name: Install XcodeGen and xcbeautify
         run: brew install xcodegen xcbeautify
@@ -123,7 +105,7 @@ jobs:
 
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           # Lock after 6 hours instead of the default 5 minutes; no lock on sleep.
-          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security set-keychain-settings -ut 21600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
 
           # Apple WWDR G3 intermediate, needed to build the trust chain for
@@ -268,8 +250,9 @@ jobs:
           echo "### Uploaded build $BUILD_NUMBER to App Store Connect" >> "$GITHUB_STEP_SUMMARY"
           echo "It shows up in TestFlight after Apple has processed it (usually 5-30 minutes)." >> "$GITHUB_STEP_SUMMARY"
 
+      # Kun ved fejl: repoet er offentligt, og filer i artifacts maskeres ikke.
       - name: Upload build logs
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: WoxenRecipes-${{ env.BUILD_NUMBER }}-logs
