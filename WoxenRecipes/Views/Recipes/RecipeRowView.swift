@@ -10,7 +10,7 @@ struct RecipeRowView: View {
                     .font(.headline)
                 if recipe.isFavorite {
                     Image(systemName: "star.fill")
-                        .foregroundStyle(.yellow)
+                        .foregroundStyle(.tint)
                         .imageScale(.small)
                         .accessibilityLabel("Favorit")
                 }
