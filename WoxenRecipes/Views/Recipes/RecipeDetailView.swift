@@ -120,9 +120,10 @@ struct RecipeDetailView: View {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
                     withAnimation(reduceMotion ? nil : .snappy) {
-                        recipe.isFavorite.toggle()  // SYNC: update Recipe.isFavorite
+                        recipe.isFavorite.toggle()
                         recipe.modifiedAt = .now
                     }
+                    SyncService.shared.didSave(recipe: recipe)
                 } label: {
                     Label(recipe.isFavorite ? "Fjern favorit" : "Gør til favorit", systemImage: recipe.isFavorite ? "star.fill" : "star")
                         .contentTransition(.symbolEffect(.replace))
@@ -152,8 +153,9 @@ struct RecipeDetailView: View {
 
     private func markCookedToday() {
         let event = CookEvent(date: .now)
-        context.insert(event)  // SYNC: create CookEvent
-        event.recipe = recipe  // SYNC: link CookEvent to Recipe
+        context.insert(event)
+        event.recipe = recipe
+        SyncService.shared.didSave(cookEvent: event)
         withAnimation(reduceMotion ? nil : .smooth) {
             justCooked = true
         }

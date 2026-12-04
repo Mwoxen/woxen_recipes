@@ -15,12 +15,20 @@ targets:
     type: application
     platform: iOS
     sources:
-      - WoxenRecipes
+      - path: WoxenRecipes
+        excludes:
+          # Bruges via INFOPLIST_FILE / CODE_SIGN_ENTITLEMENTS – må ikke kopieres som ressourcer
+          - Info.plist
+          - WoxenRecipes.entitlements
     settings:
       base:
         # Skal matche App ID'et i Apple Developer-portalen
         PRODUCT_BUNDLE_IDENTIFIER: dk.woxen.recipes
         GENERATE_INFOPLIST_FILE: YES
+        # Ekstra nøgler (CKSharingSupported, push i baggrunden) flettes ind i den genererede Info.plist
+        INFOPLIST_FILE: WoxenRecipes/Info.plist
+        # iCloud/CloudKit + push. Ignoreres i CI-simulatorbuilds (CODE_SIGNING_ALLOWED=NO)
+        CODE_SIGN_ENTITLEMENTS: WoxenRecipes/WoxenRecipes.entitlements
         INFOPLIST_KEY_CFBundleDisplayName: Opskrifter
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         INFOPLIST_KEY_UILaunchScreen_Generation: YES

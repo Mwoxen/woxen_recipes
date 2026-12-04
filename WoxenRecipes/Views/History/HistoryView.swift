@@ -145,7 +145,8 @@ struct HistoryView: View {
     private func delete(_ offsets: IndexSet, in section: DaySection) {
         withAnimation(reduceMotion ? nil : .smooth) {
             for index in offsets {
-                context.delete(section.events[index])  // SYNC: delete CookEvent
+                SyncService.shared.didDelete(cookEventID: section.events[index].id)
+                context.delete(section.events[index])
             }
         }
     }

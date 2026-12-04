@@ -160,8 +160,9 @@ struct SuggestionsView: View {
     /// Samme som "Lavet i dag" i RecipeDetailView.
     private func cook(_ recipe: Recipe) {
         let event = CookEvent(date: .now)
-        context.insert(event)  // SYNC: create CookEvent ("Det laver vi")
-        event.recipe = recipe  // SYNC: link CookEvent to its Recipe
+        context.insert(event)
+        event.recipe = recipe
+        SyncService.shared.didSave(cookEvent: event)
         withAnimation(.snappy) {
             _ = cookedIDs.insert(recipe.id)
         }

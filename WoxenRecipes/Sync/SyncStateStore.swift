@@ -1,0 +1,78 @@
+import CloudKit
+import Foundation
+
+enum SyncRole: String, Codable {
+    /// Ejer zonen "Opskrifter" i sin private database og kan invitere.
+    case owner
+    /// Har accepteret en invitation og synkroniserer via den delte database.
+    case participant
+}
+
+/// Det der skal huskes mellem app-starter (ud over CKSyncEngines egen tilstand).
+struct SyncSettings: Codable, Equatable {
+    var role: SyncRole = .owner
+    var sharedZoneName: String?
+    var sharedZoneOwnerName: String?
+    var householdOwnerName: String?
+    var lastSync: Date?
+    var queuedChanges: [QueuedChange] = []
+
+    var sharedZoneID: CKRecordZone.ID? {
+        guard let sharedZoneName, let sharedZoneOwnerName else { return nil }
+        return CKRecordZone.ID(zoneName: sharedZoneName, ownerName: sharedZoneOwnerName)
+    }
+}
+
+/// Filer i Application Support/Sync: indstillinger og CKSyncEngines serialiserede tilstand
+/// (som bl.a. indeholder ventende sletninger, så de overlever genstart).
+struct SyncStateStore {
+    let directory: URL
+
+    init(directory: URL? = nil) {
+        if let directory {
+            self.directory = directory
+        } else {
+            let base = (try? FileManager.default.url(
+                for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
+            )) ?? FileManager.default.temporaryDirectory
+            self.directory = base.appendingPathComponent("Sync", isDirectory: true)
+        }
+    }
+
+    private var settingsURL: URL { directory.appendingPathComponent("settings.json") }
+    private var engineStateURL: URL { directory.appendingPathComponent("engine-state.json") }
+
+    func loadSettings() -> SyncSettings {
+        guard let data = try? Data(contentsOf: settingsURL),
+              let settings = try? JSONDecoder().decode(SyncSettings.self, from: data)
+        else { return SyncSettings() }
+        return settings
+    }
+
+    func saveSettings(_ settings: SyncSettings) {
+        write(settings, to: settingsURL)
+    }
+
+    func loadEngineState() -> CKSyncEngine.State.Serialization? {
+        guard let data = try? Data(contentsOf: engineStateURL) else { return nil }
+        return try? JSONDecoder().decode(CKSyncEngine.State.Serialization.self, from: data)
+    }
+
+    func saveEngineState(_ state: CKSyncEngine.State.Serialization) {
+        write(state, to: engineStateURL)
+    }
+
+    func deleteEngineState() {
+        try? FileManager.default.removeItem(at: engineStateURL)
+    }
+
+    private func write<T: Encodable>(_ value: T, to url: URL) {
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(value)
+            try data.write(to: url, options: .atomic)
+        } catch {
+            print("SyncStateStore: kunne ikke skrive \(url.lastPathComponent): \(error)")
+        }
+    }
+}

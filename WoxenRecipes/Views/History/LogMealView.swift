@@ -78,8 +78,9 @@ struct LogMealView: View {
     private func save() {
         guard let recipe = selectedRecipe else { return }
         let event = CookEvent(date: date)
-        context.insert(event)  // SYNC: create CookEvent
-        event.recipe = recipe  // SYNC: link CookEvent to Recipe
+        context.insert(event)
+        event.recipe = recipe
+        SyncService.shared.didSave(cookEvent: event)
         onSave()
     }
 }

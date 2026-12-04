@@ -166,7 +166,8 @@ struct RecipeListView: View {
     private func confirmDeletion() {
         withAnimation(reduceMotion ? nil : .smooth) {
             for recipe in recipesPendingDeletion {
-                context.delete(recipe)  // SYNC: delete Recipe (cascade deletes its CookEvents)
+                SyncService.shared.didDelete(recipe: recipe)  // også dens CookEvents i iCloud
+                context.delete(recipe)
             }
         }
         recipesPendingDeletion = []

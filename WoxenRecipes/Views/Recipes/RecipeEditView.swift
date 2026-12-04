@@ -108,5 +108,6 @@ struct RecipeEditView: View {
         target.tags = Recipe.parseTags(tagsText)
         target.notes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
         target.modifiedAt = .now
+        SyncService.shared.didSave(recipe: target)
     }
 }
