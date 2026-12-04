@@ -159,6 +159,56 @@ final class SuggestionEngineTests: XCTestCase {
         XCTAssertEqual(suggestion(for: older, in: result)!.reasons, ["Kun lavet én gang – for 6 uger siden"])
     }
 
+    // MARK: - Same-day duplicates
+
+    /// Samme kalenderdag som `date`, men `hours` timer tidligere.
+    private func hoursBefore(_ hours: Int, _ date: Date) -> Date {
+        calendar.date(byAdding: .hour, value: -hours, to: date)!
+    }
+
+    func testTwoEventsOnTheSameDayCountAsCookedOnce() {
+        // Begge telefoner har trykket "Lavet i dag" samme dag for 30 dage siden.
+        let day = daysBefore(30, monday)
+        let input = SuggestionInput(
+            title: "Dobbelt",
+            totalMinutes: 60,
+            createdAt: daysBefore(365, monday),
+            cookDates: [day, hoursBefore(6, day)]
+        )
+        let result = run([input], now: monday)
+        XCTAssertEqual(result.first!.score, 30.0 / 7 * W.cookedOncePerWeek, accuracy: 0.0001)
+        XCTAssertEqual(result.first!.reasons, ["Kun lavet én gang – for 4 uger siden"])
+    }
+
+    func testSameDayDuplicatesDoNotShortenTheInterval() {
+        // Lavet for 70 og 42 dage siden, den sidste dag registreret to gange.
+        let day = daysBefore(42, monday)
+        let input = SuggestionInput(
+            title: "Lasagne",
+            totalMinutes: 60,
+            createdAt: daysBefore(365, monday),
+            cookDates: [daysBefore(70, monday), day, hoursBefore(5, day)]
+        )
+        let result = run([input], now: monday)
+        // Interval 28 dage (ikke 14), 42 dage siden -> forhold 1,5.
+        XCTAssertEqual(result.first!.score, 1.5 * W.overdueWeight, accuracy: 0.0001)
+        XCTAssertEqual(result.first!.reasons, ["Ikke lavet i 6 uger – I plejer at lave den ca. hver 4. uge"])
+    }
+
+    func testDuplicatesMatchSingleEventPerDay() {
+        let single = recipe("Enkelt", cookedDaysAgo: [21, 28, 35], relativeTo: monday)
+        var doubled = single
+        doubled.id = UUID()
+        doubled.cookDates = single.cookDates + single.cookDates.map { hoursBefore(1, $0) }
+        let result = run([single, doubled], now: monday)
+        XCTAssertEqual(
+            suggestion(for: single, in: result)!.score,
+            suggestion(for: doubled, in: result)!.score,
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(suggestion(for: single, in: result)!.reasons, suggestion(for: doubled, in: result)!.reasons)
+    }
+
     // MARK: - Favorite
 
     func testFavoriteGetsBoostAndReason() {

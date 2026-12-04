@@ -42,9 +42,21 @@ final class IngredientScalerTests: XCTestCase {
         XCTAssertEqual(scale("3 æg", 0.5), "1,5 æg")
     }
 
-    func testRoundsToAtMostTwoDecimals() {
-        XCTAssertEqual(scale("400 g mel", 1.0 / 3.0), "133,33 g mel")
+    func testRoundingDependsOnSize() {
+        // Fra 10 og op: hele tal.
+        XCTAssertEqual(scale("400 g mel", 1.0 / 3.0), "133 g mel")
+        XCTAssertEqual(scale("7 dl mælk", 1.5), "11 dl mælk")
+        XCTAssertEqual(scale("25 g smør", 0.5), "13 g smør")
+        // Fra 1 til under 10: højst 1 decimal.
+        XCTAssertEqual(scale("5 dl fløde", 1.0 / 3.0), "1,7 dl fløde")
+        XCTAssertEqual(scale("2 dl ris", 1.25), "2,5 dl ris")
+        // Under 1: højst 2 decimaler.
         XCTAssertEqual(scale("1 dl fløde", 2.0 / 3.0), "0,67 dl fløde")
+        XCTAssertEqual(scale("1 dl fløde", 1.0 / 3.0), "0,33 dl fløde")
+    }
+
+    func testValueJustBelowTenRoundsUpToTen() {
+        XCTAssertEqual(scale("3 dl vand", 3.32), "10 dl vand")
     }
 
     func testOnlyLeadingQuantityIsScaled() {
@@ -152,14 +164,57 @@ final class IngredientScalerTests: XCTestCase {
         XCTAssertEqual(scale("2 - store løg", 2), "4 - store løg")
     }
 
+    // MARK: - "ca." og punkttegn
+
+    func testSkipsApproximationWordAndPreservesIt() {
+        XCTAssertEqual(scale("ca. 2 spsk olie", 2), "ca. 4 spsk olie")
+        XCTAssertEqual(scale("Ca. 200 g ost", 0.5), "Ca. 100 g ost")
+        XCTAssertEqual(scale("ca 3 dl vand", 2), "ca 6 dl vand")
+        XCTAssertEqual(scale("CA 3 dl vand", 2), "CA 6 dl vand")
+        XCTAssertEqual(scale("cirka 1/2 tsk salt", 3), "cirka 1½ tsk salt")
+        XCTAssertEqual(scale("Cirka 2-3 fed hvidløg", 2), "Cirka 4-6 fed hvidløg")
+    }
+
+    func testApproximationWordMustBeFollowedBySpace() {
+        XCTAssertEqual(scale("cayennepeber", 2), "cayennepeber")
+        XCTAssertEqual(scale("ca.2 spsk olie", 2), "ca.2 spsk olie")
+        XCTAssertEqual(scale("ca", 2), "ca")
+        XCTAssertEqual(scale("ca. lidt salt", 2), "ca. lidt salt")
+    }
+
+    func testSkipsBulletsAndPreservesThem() {
+        XCTAssertEqual(scale("- 2 æg", 2), "- 4 æg")
+        XCTAssertEqual(scale("• 400 g mel", 1.5), "• 600 g mel")
+        XCTAssertEqual(scale("* ½ tsk salt", 2), "* 1 tsk salt")
+        XCTAssertEqual(scale("·3 løg", 2), "·6 løg")
+        XCTAssertEqual(scale("  - ca. 2 spsk karry", 2), "  - ca. 4 spsk karry")
+        XCTAssertEqual(scale("- salt og peber", 2), "- salt og peber")
+    }
+
+    // MARK: - Hårdt mellemrum
+
+    func testNoBreakSpaceIsTreatedLikeASpace() {
+        XCTAssertEqual(scale("\u{00A0}2 æg", 2), "\u{00A0}4 æg")
+        XCTAssertEqual(scale("400\u{00A0}g mel", 2), "800\u{00A0}g mel")
+        XCTAssertEqual(scale("2\u{00A0}-\u{00A0}3 fed hvidløg", 2), "4\u{00A0}-\u{00A0}6 fed hvidløg")
+        XCTAssertEqual(scale("1\u{00A0}½ dl mælk", 2), "3 dl mælk")
+        XCTAssertEqual(scale("1\u{00A0}1/2 dl mælk", 2), "3 dl mælk")
+        XCTAssertEqual(scale("ca.\u{00A0}2 spsk olie", 2), "ca.\u{00A0}4 spsk olie")
+    }
+
     // MARK: - Formatering
 
     func testFormat() {
         XCTAssertEqual(IngredientScaler.format(3), "3")
         XCTAssertEqual(IngredientScaler.format(2.5), "2,5")
-        XCTAssertEqual(IngredientScaler.format(2.05), "2,05")
+        XCTAssertEqual(IngredientScaler.format(2.25), "2,3")
         XCTAssertEqual(IngredientScaler.format(2.999), "3")
-        XCTAssertEqual(IngredientScaler.format(1.234), "1,23")
+        XCTAssertEqual(IngredientScaler.format(1.234), "1,2")
+        XCTAssertEqual(IngredientScaler.format(12.4), "12")
+        XCTAssertEqual(IngredientScaler.format(133.33), "133")
+        XCTAssertEqual(IngredientScaler.format(0.125), "0,13")
+        XCTAssertEqual(IngredientScaler.format(0.05), "0,05")
+        XCTAssertEqual(IngredientScaler.format(0.999), "1")
         XCTAssertEqual(IngredientScaler.format(0.5, preferFractions: true), "½")
         XCTAssertEqual(IngredientScaler.format(2.75, preferFractions: true), "2¾")
         XCTAssertEqual(IngredientScaler.format(1.99, preferFractions: true), "2")

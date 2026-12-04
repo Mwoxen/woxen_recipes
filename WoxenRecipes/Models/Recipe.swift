@@ -84,4 +84,45 @@ extension Recipe {
         }
         return result
     }
+
+    /// Nøgle til sammenligning af tags uden hensyn til store/små bogstaver.
+    static func tagKey(_ tag: String) -> String {
+        tag.lowercased()
+    }
+
+    /// Alle tags på tværs af opskrifter, uden dubletter (uanset store/små bogstaver).
+    /// Den første stavemåde beholdes; sorteret som i Finder.
+    /// ["Pasta", "hverdag", "pasta"] -> ["hverdag", "Pasta"]
+    static func uniqueTags(_ tags: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for tag in tags where seen.insert(tagKey(tag)).inserted {
+            result.append(tag)
+        }
+        return result.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    /// Erstatter hvert indtastet tag med stavemåden fra et eksisterende tag,
+    /// hvis de er ens uden hensyn til store/små bogstaver ("pasta" -> "Pasta").
+    static func canonicalTags(_ tags: [String], existing: [String]) -> [String] {
+        var spelling: [String: String] = [:]
+        for tag in existing where spelling[tagKey(tag)] == nil {
+            spelling[tagKey(tag)] = tag
+        }
+        return tags.map { spelling[tagKey($0)] ?? $0 }
+    }
+
+    /// Sand hvis opskriften har tagget (uanset store/små bogstaver).
+    func hasTag(_ tag: String) -> Bool {
+        let key = Self.tagKey(tag)
+        return tags.contains { Self.tagKey($0) == key }
+    }
+}
+
+extension PersistentModel {
+    /// Sand hvis objektet er slettet (lokalt eller via sync) og ikke længere må læses.
+    /// Brug den, før en visning læser felter på et objekt, der kan være slettet imens.
+    var isDeletedOrDetached: Bool {
+        isDeleted || modelContext == nil
+    }
 }

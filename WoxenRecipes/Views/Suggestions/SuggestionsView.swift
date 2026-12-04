@@ -3,17 +3,21 @@ import SwiftUI
 
 /// Fanen "Forslag": 3–5 forslag til, hvad vi skal lave, med begrundelse.
 ///
-/// Forslagene beregnes som et øjebliksbillede (ved visning, "Nye forslag" og når
-/// opskrifter tilføjes/slettes), så en ret, man lige har valgt med "Det laver vi",
-/// bliver stående med "Registreret" i stedet for at forsvinde under fingeren.
+/// Forslagene beregnes som et øjebliksbillede (første gang fanen vises, ved "Nye forslag",
+/// når opskrifter tilføjes/slettes, og når appen åbnes på en ny dag), så en ret, man lige
+/// har valgt med "Det laver vi", bliver stående med "Registreret" – også når man har
+/// været inde i en opskrift og går tilbage.
 struct SuggestionsView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @Query private var recipes: [Recipe]
 
     @State private var seed = UInt64.random(in: 0...UInt64.max)
     @State private var suggestions: [Suggestion] = []
     @State private var hasLoaded = false
+    /// Dagen, forslagene sidst blev beregnet (ugedag og "dage siden" afhænger af den).
+    @State private var computedDay: Date?
     @State private var cookedIDs: Set<UUID> = []
     @State private var cookedCount = 0
     @State private var showingNewRecipe = false
@@ -22,7 +26,8 @@ struct SuggestionsView: View {
 
     /// Forslag, hvis opskrift stadig findes, parret med opskriften.
     private var visibleRows: [SuggestionRow] {
-        let byID = Dictionary(recipes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let live = recipes.filter { !$0.isDeletedOrDetached }
+        let byID = Dictionary(live.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return suggestions.compactMap { suggestion in
             guard let recipe = byID[suggestion.recipeID] else { return nil }
             return SuggestionRow(suggestion: suggestion, recipe: recipe)
@@ -61,8 +66,20 @@ struct SuggestionsView: View {
                     RecipeEditView(recipe: nil)
                 }
             }
-            .onAppear { refresh() }
-            .onChange(of: recipes.map(\.id)) {
+            .onAppear {
+                // Kun første gang – ellers nulstilles "Registreret", når man går tilbage fra en opskrift.
+                if !hasLoaded {
+                    refresh()
+                }
+            }
+            .onChange(of: Set(recipes.map(\.id))) {
+                refresh()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                guard phase == .active, hasLoaded else { return }
+                if let computedDay, Calendar.current.isDate(computedDay, inSameDayAs: .now) {
+                    return
+                }
                 refresh()
             }
             .sensoryFeedback(.success, trigger: cookedCount)
@@ -129,13 +146,13 @@ struct SuggestionsView: View {
 
     private func newSuggestions() {
         seed = UInt64.random(in: 0...UInt64.max)
-        withAnimation(.smooth) {
+        withAnimation(reduceMotion ? nil : .smooth) {
             refresh()
         }
     }
 
     private func refresh() {
-        let inputs = recipes.map { recipe in
+        let inputs = recipes.filter { !$0.isDeletedOrDetached }.map { recipe in
             SuggestionInput(
                 id: recipe.id,
                 title: recipe.title,
@@ -155,6 +172,7 @@ struct SuggestionsView: View {
         )
         cookedIDs = []
         hasLoaded = true
+        computedDay = Calendar.current.startOfDay(for: .now)
     }
 
     /// Samme som "Lavet i dag" i RecipeDetailView.
@@ -163,7 +181,7 @@ struct SuggestionsView: View {
         context.insert(event)
         event.recipe = recipe
         SyncService.shared.didSave(cookEvent: event)
-        withAnimation(.snappy) {
+        withAnimation(reduceMotion ? nil : .snappy) {
             _ = cookedIDs.insert(recipe.id)
         }
         cookedCount += 1
