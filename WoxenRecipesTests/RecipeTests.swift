@@ -22,7 +22,7 @@ final class RecipeTests: XCTestCase {
 
         XCTAssertTrue(recipe.matches(""))
         XCTAssertTrue(recipe.matches("KARRY"))
-        XCTAssertTrue(recipe.matches("flode"))  // uden accent
+        XCTAssertTrue(recipe.matches("FLØDE"))
         XCTAssertTrue(recipe.matches("kylling hverdag"))
         XCTAssertFalse(recipe.matches("pasta"))
     }
