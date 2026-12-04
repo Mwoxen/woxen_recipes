@@ -268,15 +268,6 @@ jobs:
           echo "### Uploaded build $BUILD_NUMBER to App Store Connect" >> "$GITHUB_STEP_SUMMARY"
           echo "It shows up in TestFlight after Apple has processed it (usually 5-30 minutes)." >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload .ipa artifact
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: WoxenRecipes-${{ env.BUILD_NUMBER }}-ipa
-          path: ${{ env.EXPORT_PATH }}/*.ipa
-          retention-days: 7
-          if-no-files-found: warn
-
       - name: Upload build logs
         if: always()
         uses: actions/upload-artifact@v4
