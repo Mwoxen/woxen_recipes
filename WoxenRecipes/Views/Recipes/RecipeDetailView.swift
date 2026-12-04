@@ -4,14 +4,56 @@ import UIKit
 
 struct RecipeDetailView: View {
     @Environment(\.modelContext) private var context
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var recipe: Recipe
     @State private var showingEdit = false
     @State private var justCooked = false
+    /// Valgt antal personer til skalering. Gemmes ikke; `nil` = opskriftens eget antal.
+    @State private var chosenServings: Int?
+
+    private var displayedServings: Int {
+        chosenServings ?? recipe.servings
+    }
+
+    private var isScaled: Bool {
+        displayedServings != recipe.servings
+    }
+
+    private var scaleFactor: Double {
+        guard recipe.servings > 0 else { return 1 }
+        return Double(displayedServings) / Double(recipe.servings)
+    }
+
+    private var servingsBinding: Binding<Int> {
+        Binding(
+            get: { displayedServings },
+            set: { newValue in
+                withAnimation(reduceMotion ? nil : .snappy) {
+                    chosenServings = newValue == recipe.servings ? nil : newValue
+                }
+            }
+        )
+    }
 
     var body: some View {
         List {
             Section {
-                LabeledContent("Personer", value: "\(recipe.servings)")
+                Stepper(value: servingsBinding, in: 1...50) {
+                    HStack {
+                        Text("Personer")
+                        Spacer()
+                        Text("\(displayedServings)")
+                            .monospacedDigit()
+                            .foregroundStyle(isScaled ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                            .contentTransition(.numericText())
+                    }
+                }
+                .accessibilityValue("\(displayedServings) personer")
+                if isScaled {
+                    Button("Nulstil til \(recipe.servings) personer") {
+                        servingsBinding.wrappedValue = recipe.servings
+                    }
+                }
                 LabeledContent("Tid", value: "\(recipe.totalMinutes) min")
                 if !recipe.tags.isEmpty {
                     LabeledContent("Tags", value: recipe.tags.joined(separator: ", "))
@@ -20,29 +62,42 @@ struct RecipeDetailView: View {
             }
 
             if !recipe.ingredientLines.isEmpty {
-                Section("Ingredienser") {
+                Section {
                     ForEach(Array(recipe.ingredientLines.enumerated()), id: \.offset) { _, line in
-                        Text(line)
+                        Text(IngredientScaler.scale(line, by: scaleFactor))
+                            .font(.body)
                     }
+                } header: {
+                    Text(isScaled ? "Ingredienser til \(displayedServings) personer" : "Ingredienser")
+                        .fontDesign(.rounded)
                 }
             }
 
             if !recipe.stepLines.isEmpty {
-                Section("Fremgangsmåde") {
+                Section {
                     ForEach(Array(recipe.stepLines.enumerated()), id: \.offset) { index, step in
                         HStack(alignment: .firstTextBaseline, spacing: 12) {
                             Text("\(index + 1).")
-                                .bold()
+                                .font(.headline)
                                 .monospacedDigit()
+                                .foregroundStyle(.tint)
                             Text(step)
+                                .font(.body)
                         }
+                        .accessibilityElement(children: .combine)
                     }
+                } header: {
+                    Text("Fremgangsmåde")
+                        .fontDesign(.rounded)
                 }
             }
 
             if !recipe.notes.isEmpty {
-                Section("Noter") {
+                Section {
                     Text(recipe.notes)
+                } header: {
+                    Text("Noter")
+                        .fontDesign(.rounded)
                 }
             }
 
@@ -51,8 +106,11 @@ struct RecipeDetailView: View {
                     markCookedToday()
                 } label: {
                     Label(justCooked ? "Registreret" : "Lavet i dag", systemImage: justCooked ? "checkmark.circle.fill" : "frying.pan")
+                        .contentTransition(.symbolEffect(.replace))
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
                 .disabled(justCooked)
+                .sensoryFeedback(.success, trigger: justCooked)
             } footer: {
                 Text("Bruges til historik og forslag.")
             }
@@ -61,11 +119,15 @@ struct RecipeDetailView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
-                    recipe.isFavorite.toggle()
-                    recipe.modifiedAt = .now
+                    withAnimation(reduceMotion ? nil : .snappy) {
+                        recipe.isFavorite.toggle()  // SYNC: update Recipe.isFavorite
+                        recipe.modifiedAt = .now
+                    }
                 } label: {
-                    Label("Favorit", systemImage: recipe.isFavorite ? "star.fill" : "star")
+                    Label(recipe.isFavorite ? "Fjern favorit" : "Gør til favorit", systemImage: recipe.isFavorite ? "star.fill" : "star")
+                        .contentTransition(.symbolEffect(.replace))
                 }
+                .sensoryFeedback(.selection, trigger: recipe.isFavorite)
                 Button("Rediger") { showingEdit = true }
             }
         }
@@ -73,6 +135,10 @@ struct RecipeDetailView: View {
             NavigationStack {
                 RecipeEditView(recipe: recipe)
             }
+        }
+        .onChange(of: recipe.servings) {
+            // Opskriften er redigeret: start forfra fra det nye antal personer.
+            chosenServings = nil
         }
         // Skærmen slukker ikke, mens man laver mad.
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
@@ -86,8 +152,10 @@ struct RecipeDetailView: View {
 
     private func markCookedToday() {
         let event = CookEvent(date: .now)
-        context.insert(event)
-        event.recipe = recipe
-        justCooked = true
+        context.insert(event)  // SYNC: create CookEvent
+        event.recipe = recipe  // SYNC: link CookEvent to Recipe
+        withAnimation(reduceMotion ? nil : .smooth) {
+            justCooked = true
+        }
     }
 }
