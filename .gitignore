@@ -1,0 +1,7 @@
+# Genereres af XcodeGen ud fra project.yml
+*.xcodeproj/
+DerivedData/
+build/
+.DS_Store
+*.ipa
+*.xcarchive
