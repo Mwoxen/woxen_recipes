@@ -15,11 +15,41 @@ struct SyncSettings: Codable, Equatable {
     var sharedZoneOwnerName: String?
     var householdOwnerName: String?
     var lastSync: Date?
+    /// Lokale ændringer registreret mens motoren ikke kørte (inkl. sletninger overført ved nulstilling).
     var queuedChanges: [QueuedChange] = []
+    /// Ændringer CloudKit har afvist med en varig fejl; prøves igen senere.
+    var failedChanges: [QueuedChange] = []
+    var lastFailureMessage: String?
+    /// iCloud-brugerens record name, så et skift af Apple-ID kan opdages.
+    var userRecordName: String?
+    /// Sand efter skift til et andet Apple-ID: lokale data sendes først op, når brugeren beder om det.
+    var accountSwitched = false
+
+    init() {}
 
     var sharedZoneID: CKRecordZone.ID? {
         guard let sharedZoneName, let sharedZoneOwnerName else { return nil }
         return CKRecordZone.ID(zoneName: sharedZoneName, ownerName: sharedZoneOwnerName)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case role, sharedZoneName, sharedZoneOwnerName, householdOwnerName, lastSync
+        case queuedChanges, failedChanges, lastFailureMessage, userRecordName, accountSwitched
+    }
+
+    /// Tolerant afkodning: manglende nøgler (fra ældre versioner) giver standardværdier.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        role = try c.decodeIfPresent(SyncRole.self, forKey: .role) ?? .owner
+        sharedZoneName = try c.decodeIfPresent(String.self, forKey: .sharedZoneName)
+        sharedZoneOwnerName = try c.decodeIfPresent(String.self, forKey: .sharedZoneOwnerName)
+        householdOwnerName = try c.decodeIfPresent(String.self, forKey: .householdOwnerName)
+        lastSync = try c.decodeIfPresent(Date.self, forKey: .lastSync)
+        queuedChanges = try c.decodeIfPresent([QueuedChange].self, forKey: .queuedChanges) ?? []
+        failedChanges = try c.decodeIfPresent([QueuedChange].self, forKey: .failedChanges) ?? []
+        lastFailureMessage = try c.decodeIfPresent(String.self, forKey: .lastFailureMessage)
+        userRecordName = try c.decodeIfPresent(String.self, forKey: .userRecordName)
+        accountSwitched = try c.decodeIfPresent(Bool.self, forKey: .accountSwitched) ?? false
     }
 }
 

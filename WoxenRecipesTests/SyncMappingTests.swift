@@ -187,6 +187,113 @@ final class SyncMappingTests: XCTestCase {
         XCTAssertEqual(SyncStateStore(directory: directory).loadSettings(), settings)
     }
 
+    // MARK: Beslutningsregler (SyncPolicy)
+
+    func testRemoteApplyDecision() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        XCTAssertEqual(
+            SyncPolicy.remoteApplyDecision(localModifiedAt: base, remoteModifiedAt: base.addingTimeInterval(10), hasPendingDelete: true),
+            .skipPendingDelete
+        )
+        XCTAssertEqual(
+            SyncPolicy.remoteApplyDecision(localModifiedAt: nil, remoteModifiedAt: base, hasPendingDelete: false),
+            .applyRemote
+        )
+        XCTAssertEqual(
+            SyncPolicy.remoteApplyDecision(localModifiedAt: base, remoteModifiedAt: base.addingTimeInterval(1), hasPendingDelete: false),
+            .applyRemote
+        )
+        XCTAssertEqual(
+            SyncPolicy.remoteApplyDecision(localModifiedAt: base.addingTimeInterval(1), remoteModifiedAt: base, hasPendingDelete: false),
+            .keepLocalAndResend
+        )
+        XCTAssertEqual(
+            SyncPolicy.remoteApplyDecision(localModifiedAt: base, remoteModifiedAt: base.addingTimeInterval(0.0004), hasPendingDelete: false),
+            .noChange
+        )
+    }
+
+    func testFailureActionForSaves() {
+        XCTAssertEqual(SyncPolicy.failureAction(for: .serverRecordChanged, isDelete: false, role: .owner), .resolveConflict)
+        XCTAssertEqual(SyncPolicy.failureAction(for: .networkUnavailable, isDelete: false, role: .owner), .engineRetries)
+        XCTAssertEqual(SyncPolicy.failureAction(for: .zoneNotFound, isDelete: false, role: .owner), .recreateZoneAndRetry)
+        XCTAssertEqual(SyncPolicy.failureAction(for: .zoneNotFound, isDelete: false, role: .participant), .shareEnded)
+        XCTAssertEqual(SyncPolicy.failureAction(for: .unknownItem, isDelete: false, role: .owner), .deletedRemotely)
+        XCTAssertEqual(SyncPolicy.failureAction(for: .batchRequestFailed, isDelete: false, role: .owner), .retryNow)
+        // Varige fejl må ikke tabes: de parkeres og prøves igen senere.
+        XCTAssertEqual(SyncPolicy.failureAction(for: .quotaExceeded, isDelete: false, role: .owner), .park)
+        XCTAssertEqual(SyncPolicy.failureAction(for: .permissionFailure, isDelete: false, role: .participant), .park)
+        XCTAssertEqual(SyncPolicy.failureAction(for: .invalidArguments, isDelete: false, role: .owner), .park)
+        XCTAssertEqual(SyncPolicy.failureAction(for: .serverRejectedRequest, isDelete: false, role: .owner), .park)
+    }
+
+    func testFailureActionForDeletes() {
+        XCTAssertEqual(SyncPolicy.failureAction(for: .unknownItem, isDelete: true, role: .owner), .done)
+        XCTAssertEqual(SyncPolicy.failureAction(for: .zoneNotFound, isDelete: true, role: .owner), .done)
+        XCTAssertEqual(SyncPolicy.failureAction(for: .zoneNotFound, isDelete: true, role: .participant), .shareEnded)
+        XCTAssertEqual(SyncPolicy.failureAction(for: .networkFailure, isDelete: true, role: .owner), .engineRetries)
+        XCTAssertEqual(SyncPolicy.failureAction(for: .permissionFailure, isDelete: true, role: .participant), .park)
+    }
+
+    func testPendingDeleteNamesCombinesEngineAndQueue() {
+        let deletedInEngine = UUID().uuidString
+        let savedInEngine = UUID().uuidString
+        let deletedInQueue = UUID().uuidString
+        let savedInQueue = UUID().uuidString
+        let pending: [CKSyncEngine.PendingRecordZoneChange] = [
+            .deleteRecord(CKRecord.ID(recordName: deletedInEngine, zoneID: zoneID)),
+            .saveRecord(CKRecord.ID(recordName: savedInEngine, zoneID: zoneID)),
+        ]
+        let queued = [
+            QueuedChange(kind: .delete, recordName: deletedInQueue),
+            QueuedChange(kind: .save, recordName: savedInQueue),
+        ]
+        XCTAssertEqual(
+            SyncPolicy.pendingDeleteNames(pending: pending, queued: queued),
+            [deletedInEngine, deletedInQueue]
+        )
+    }
+
+    func testPendingDeletesAreCarriedOverAsQueuedChanges() {
+        let deleted = UUID().uuidString
+        let pending: [CKSyncEngine.PendingRecordZoneChange] = [
+            .saveRecord(CKRecord.ID(recordName: UUID().uuidString, zoneID: zoneID)),
+            .deleteRecord(CKRecord.ID(recordName: deleted, zoneID: zoneID)),
+        ]
+        XCTAssertEqual(SyncPolicy.pendingDeletes(in: pending), [QueuedChange(kind: .delete, recordName: deleted)])
+    }
+
+    func testMergeKeepsNewestChangePerRecord() {
+        let merged = SyncPolicy.merge(
+            [QueuedChange(kind: .save, recordName: "a"), QueuedChange(kind: .save, recordName: "b")],
+            adding: [QueuedChange(kind: .delete, recordName: "a"), QueuedChange(kind: .save, recordName: "c")]
+        )
+        XCTAssertEqual(merged, [
+            QueuedChange(kind: .save, recordName: "b"),
+            QueuedChange(kind: .delete, recordName: "a"),
+            QueuedChange(kind: .save, recordName: "c"),
+        ])
+    }
+
+    func testOldSettingsFileWithoutNewKeysStillDecodes() throws {
+        let json = #"{"role":"participant","sharedZoneName":"Opskrifter","sharedZoneOwnerName":"_abc","queuedChanges":[]}"#
+        let decoded = try JSONDecoder().decode(SyncSettings.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.role, .participant)
+        XCTAssertEqual(decoded.failedChanges, [])
+        XCTAssertFalse(decoded.accountSwitched)
+        XCTAssertNil(decoded.userRecordName)
+    }
+
+    func testSettingsWithFailuresRoundTrip() throws {
+        var settings = SyncSettings()
+        settings.failedChanges = [QueuedChange(kind: .save, recordName: "x")]
+        settings.lastFailureMessage = "Quota"
+        settings.userRecordName = "_user"
+        settings.accountSwitched = true
+        let decoded = try JSONDecoder().decode(SyncSettings.self, from: JSONEncoder().encode(settings))
+        XCTAssertEqual(decoded, settings)
+    }
+
     // MARK: SwiftData <-> værdier
 
     func testSnapshotFromAndToRecipeModel() throws {
