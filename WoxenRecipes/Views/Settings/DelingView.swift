@@ -9,6 +9,9 @@ struct DelingView: View {
         NavigationStack {
             Form {
                 statusSection
+                if sync.accountSwitched {
+                    accountSwitchedSection
+                }
                 syncSection
                 if sync.role == .owner {
                     ownerSection
@@ -35,6 +38,24 @@ struct DelingView: View {
             LabeledContent("iCloud", value: sync.status.text)
             LabeledContent("Rolle", value: roleText)
             LabeledContent("Sidst synkroniseret", value: lastSyncText)
+            if sync.failedRecordCount > 0 {
+                LabeledContent("Ikke sendt", value: failedText)
+            }
+        }
+    }
+
+    private var accountSwitchedSection: some View {
+        Section {
+            Button {
+                Task { await sync.uploadLocalRecordsToCurrentAccount() }
+            } label: {
+                Label("Send opskrifterne til denne iCloud-konto", systemImage: "icloud.and.arrow.up")
+            }
+            .disabled(!isICloudReady)
+        } header: {
+            Text("Ny iCloud-konto")
+        } footer: {
+            Text("Telefonen er logget ind med et andet Apple-ID end før. Opskrifterne på telefonen er ikke sendt til den nye konto. Skal du dele med husstanden igen, så åbn invitationslinket på ny.")
         }
     }
 
@@ -56,6 +77,8 @@ struct DelingView: View {
         } footer: {
             if let error = sync.syncError {
                 ErrorText(error)
+            } else if sync.failedRecordCount > 0, let message = sync.lastFailureMessage {
+                ErrorText("Nogle poster kunne ikke sendes: \(message). Der prøves igen, når appen åbnes.")
             } else {
                 Text("Ændringer sendes automatisk, når der er net. Brug knappen, hvis noget mangler.")
             }
@@ -126,6 +149,11 @@ struct DelingView: View {
         case .owner: return "Ejer"
         case .participant: return "Deltager"
         }
+    }
+
+    private var failedText: String {
+        let count = sync.failedRecordCount
+        return count == 1 ? "1 post" : "\(count) poster"
     }
 
     private var lastSyncText: String {

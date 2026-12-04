@@ -68,6 +68,11 @@ final class SyncService: ObservableObject {
     var lastSync: Date? { settings.lastSync }
     var householdOwnerName: String? { settings.householdOwnerName }
     var isRunning: Bool { engine != nil }
+    /// Antal poster CloudKit har afvist, og som prøves igen senere.
+    var failedRecordCount: Int { settings.failedChanges.count }
+    var lastFailureMessage: String? { settings.lastFailureMessage }
+    /// Sand efter skift af Apple-ID, indtil brugeren vælger at sende de lokale data op.
+    var accountSwitched: Bool { settings.accountSwitched }
 
     private let store: SyncStateStore
     private var modelContainer: ModelContainer?
@@ -75,9 +80,10 @@ final class SyncService: ObservableObject {
     private var engine: CKSyncEngine?
     private var engineDelegate: SyncEngineDelegateProxy?
     private var isStarting = false
+    private var acceptingShareID: CKRecord.ID?
     private var accountObserver: NSObjectProtocol?
-
-    private static let maxBatchSize = 300
+    /// Sat hvis noget fejlede under den igangværende afsendelse; så opdateres "sidst synkroniseret" ikke.
+    private var sendHadFailures = false
 
     private init() {
         let store = SyncStateStore()
@@ -135,6 +141,18 @@ final class SyncService: ObservableObject {
         }
         guard status == .available, engine == nil else { return }
 
+        // Er det et andet Apple-ID end sidst (fx log ud og ind med en anden konto, mens appen var lukket)?
+        if let current = await Self.fetchUserRecordName(in: container) {
+            if let previous = settings.userRecordName, previous != current {
+                forgetSyncStateForNewAccount()
+            }
+            if settings.userRecordName != current {
+                settings.userRecordName = current
+                persistSettings()
+            }
+        }
+        guard engine == nil else { return }
+
         if settings.role == .participant && settings.sharedZoneID == nil {
             settings.role = .owner
             persistSettings()
@@ -154,13 +172,17 @@ final class SyncService: ObservableObject {
         engine = newEngine
 
         if savedState == nil {
-            // Første start (eller efter nulstilling): opret zonen og send alt lokalt op.
+            // Første start (eller efter nulstilling): opret zonen og send alt lokalt op –
+            // dog ikke efter skift af Apple-ID; det skal brugeren selv vælge.
             if settings.role == .owner {
                 newEngine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: zoneID))])
             }
-            enqueueAllLocalRecords()
+            if !settings.accountSwitched {
+                enqueueAllLocalRecords()
+            }
         }
         flushQueuedChanges()
+        retryFailedChanges()
     }
 
     private func accountDidChange() async {
@@ -177,6 +199,7 @@ final class SyncService: ObservableObject {
             if engine == nil {
                 await start()
             }
+            retryFailedChanges()
             try? await engine?.fetchChanges()
         }
     }
@@ -187,7 +210,7 @@ final class SyncService: ObservableObject {
         try? await engine.fetchChanges()
     }
 
-    /// "Synkroniser nu".
+    /// "Synkroniser nu": hent, læg alle lokale poster i kø (uændrede afgøres af konfliktreglen) og send.
     func syncNow() async {
         guard SyncEnvironment.isSyncAllowed else { return }
         syncError = nil
@@ -197,10 +220,30 @@ final class SyncService: ObservableObject {
         guard let engine else { return }
         do {
             try await engine.fetchChanges()
+            retryFailedChanges()
+            if !settings.accountSwitched {
+                enqueueAllLocalRecords()
+            }
+            sendHadFailures = false
             try await engine.sendChanges()
-            markSynced()
+            if !sendHadFailures && settings.failedChanges.isEmpty {
+                markSynced()
+            } else if syncError == nil {
+                syncError = failureSummary()
+            }
         } catch {
             syncError = error.localizedDescription
+        }
+    }
+
+    /// Efter skift af Apple-ID: brugeren vælger at sende telefonens opskrifter til den nye konto.
+    func uploadLocalRecordsToCurrentAccount() async {
+        settings.accountSwitched = false
+        persistSettings()
+        if engine == nil {
+            await start()
+        } else {
+            enqueueAllLocalRecords()
         }
     }
 
@@ -244,16 +287,17 @@ final class SyncService: ObservableObject {
 
     private func enqueue(_ changes: [QueuedChange]) {
         guard SyncEnvironment.isSyncAllowed, !changes.isEmpty else { return }
+        // En ny lokal ændring erstatter en tidligere afvist ændring af samme post.
+        let names = Set(changes.map(\.recordName))
+        if settings.failedChanges.contains(where: { names.contains($0.recordName) }) {
+            settings.failedChanges.removeAll { names.contains($0.recordName) }
+            persistSettings()
+        }
         if let engine, let zoneID {
             engine.state.add(pendingRecordZoneChanges: changes.map { $0.pendingChange(in: zoneID) })
         } else {
             // Motoren kører ikke (fx ingen iCloud-konto endnu): gem på disk til senere.
-            var queued = settings.queuedChanges
-            for change in changes {
-                queued.removeAll { $0.recordName == change.recordName }
-                queued.append(change)
-            }
-            settings.queuedChanges = queued
+            settings.queuedChanges = SyncPolicy.merge(settings.queuedChanges, adding: changes)
             persistSettings()
         }
     }
@@ -265,11 +309,29 @@ final class SyncService: ObservableObject {
         persistSettings()
     }
 
+    /// Lægger afviste ændringer tilbage i motoren. Kaldes ved start, "Synkroniser nu" og når appen
+    /// bliver aktiv – ikke i en løkke, så en varig fejl ikke giver uendelige forsøg.
+    private func retryFailedChanges() {
+        guard let engine, let zoneID, !settings.failedChanges.isEmpty else { return }
+        let failed = settings.failedChanges
+        settings.failedChanges = []
+        persistSettings()
+        engine.state.add(pendingRecordZoneChanges: failed.map { $0.pendingChange(in: zoneID) })
+    }
+
     private func enqueueAllLocalRecords() {
         guard let context = modelContainer?.mainContext else { return }
         let recipeIDs = ((try? context.fetch(FetchDescriptor<Recipe>())) ?? []).map(\.id)
         let eventIDs = ((try? context.fetch(FetchDescriptor<CookEvent>())) ?? []).map(\.id)
         enqueue((recipeIDs + eventIDs).map { QueuedChange(kind: .save, recordName: $0.uuidString) })
+    }
+
+    /// Navne på poster, der er slettet lokalt, men hvor sletningen endnu ikke er sendt.
+    private func pendingDeleteNames() -> Set<String> {
+        SyncPolicy.pendingDeleteNames(
+            pending: engine?.state.pendingRecordZoneChanges ?? [],
+            queued: settings.queuedChanges + settings.failedChanges
+        )
     }
 
     // MARK: - Deling
@@ -317,10 +379,23 @@ final class SyncService: ObservableObject {
     }
 
     /// Kaldes fra scene-delegaten, når brugeren trykker på en invitation.
+    /// Ved koldstart kan både `willConnectTo` og `userDidAcceptCloudKitShareWith` kalde den.
     func acceptShare(_ metadata: CKShare.Metadata) async {
         guard SyncEnvironment.isSyncAllowed else { return }
         // Ejeren har åbnet sit eget link – intet at gøre.
         guard metadata.participantRole != .owner else { return }
+        let shareID = metadata.share.recordID
+        let sharedZoneID = shareID.zoneID
+        // Allerede i gang med netop denne invitation?
+        if let acceptingShareID, acceptingShareID == shareID { return }
+        // Allerede deltager i præcis denne zone? Så bare hent.
+        if settings.role == .participant, settings.sharedZoneID == sharedZoneID {
+            try? await engine?.fetchChanges()
+            return
+        }
+        acceptingShareID = shareID
+        defer { acceptingShareID = nil }
+
         let shareContainer = CKContainer(identifier: metadata.containerIdentifier)
         do {
             try await Self.accept(metadata, in: shareContainer)
@@ -329,14 +404,12 @@ final class SyncService: ObservableObject {
             return
         }
         stopEngine(clearState: true)
-        let sharedZoneID = metadata.share.recordID.zoneID
         settings.role = .participant
         settings.sharedZoneName = sharedZoneID.zoneName
         settings.sharedZoneOwnerName = sharedZoneID.ownerName
         settings.householdOwnerName = metadata.ownerIdentity.nameComponents.map {
             PersonNameComponentsFormatter.localizedString(from: $0, style: .default, options: [])
         }
-        settings.queuedChanges = []
         persistSettings()
         container = shareContainer
         syncError = nil
@@ -400,6 +473,15 @@ final class SyncService: ObservableObject {
         }
     }
 
+    /// iCloud-brugerens record name, eller nil hvis det ikke kan hentes (fx offline).
+    nonisolated private static func fetchUserRecordName(in container: CKContainer) async -> String? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
+            container.fetchUserRecordID { recordID, _ in
+                continuation.resume(returning: recordID?.recordName)
+            }
+        }
+    }
+
     /// Delingen er væk (forladt eller stoppet af ejeren). Lokale data bevares, og
     /// telefonen synkroniserer derefter som ejer af sin egen zone.
     private func becomeOwnerAfterShareEnded() {
@@ -408,7 +490,6 @@ final class SyncService: ObservableObject {
         settings.sharedZoneName = nil
         settings.sharedZoneOwnerName = nil
         settings.householdOwnerName = nil
-        settings.queuedChanges = []
         persistSettings()
         Task { await start() }
     }
@@ -428,15 +509,27 @@ final class SyncService: ObservableObject {
             handleAccountChange(change)
         case .fetchedDatabaseChanges(let changes):
             handleFetchedDatabaseChanges(changes)
+        case .sentDatabaseChanges(let sent):
+            handleSentDatabaseChanges(sent)
         case .fetchedRecordZoneChanges(let changes):
             handleFetchedRecordZoneChanges(changes)
         case .sentRecordZoneChanges(let sent):
             handleSentRecordZoneChanges(sent, engine: syncEngine)
-        case .willFetchChanges, .willSendChanges:
+        case .willFetchChanges:
             isSyncing = true
-        case .didFetchChanges, .didSendChanges:
+        case .willSendChanges:
+            isSyncing = true
+            sendHadFailures = false
+        case .didFetchChanges:
             isSyncing = false
-            markSynced()
+            if !sendHadFailures && settings.failedChanges.isEmpty {
+                markSynced()
+            }
+        case .didSendChanges:
+            isSyncing = false
+            if !sendHadFailures && settings.failedChanges.isEmpty {
+                markSynced()
+            }
         default:
             break
         }
@@ -444,34 +537,70 @@ final class SyncService: ObservableObject {
 
     private func handleAccountChange(_ change: CKSyncEngine.Event.AccountChange) {
         switch change.changeType {
-        case .signIn:
+        case .signIn(let currentUser):
+            let previous = settings.userRecordName
+            settings.userRecordName = currentUser.recordName
+            if let previous, previous != currentUser.recordName {
+                settings.accountSwitched = true
+            }
+            persistSettings()
             if settings.role == .owner, let zoneID {
                 engine?.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: zoneID))])
             }
-            enqueueAllLocalRecords()
+            if !settings.accountSwitched {
+                enqueueAllLocalRecords()
+            }
         case .signOut:
+            // Samme person logger typisk ind igen: behold ventende sletninger til da.
             resetAfterAccountLoss()
             status = .noAccount
-        case .switchAccounts:
-            resetAfterAccountLoss()
+        case .switchAccounts(_, let currentUser):
+            // Andet Apple-ID: behold lokale data, men send dem ikke stille op i den nye konto.
+            forgetSyncStateForNewAccount()
+            settings.userRecordName = currentUser.recordName
+            persistSettings()
             Task { await start() }
         @unknown default:
             break
         }
     }
 
-    /// Log ud/skift konto: stop og glem sync-tilstanden, men behold lokale opskrifter.
+    /// Log ud: stop og glem sync-tilstanden, men behold lokale opskrifter og ventende sletninger.
     private func resetAfterAccountLoss() {
         stopEngine(clearState: true)
+        clearHousehold()
+        persistSettings()
+    }
+
+    /// Andet Apple-ID: glem alt sync-relateret inkl. køer (de hører til den gamle konto).
+    private func forgetSyncStateForNewAccount() {
+        stopEngine(clearState: true, keepPendingDeletes: false)
+        clearHousehold()
+        settings.queuedChanges = []
+        settings.failedChanges = []
+        settings.lastFailureMessage = nil
+        settings.lastSync = nil
+        settings.accountSwitched = true
+        persistSettings()
+    }
+
+    private func clearHousehold() {
         settings.role = .owner
         settings.sharedZoneName = nil
         settings.sharedZoneOwnerName = nil
         settings.householdOwnerName = nil
-        settings.queuedChanges = []
-        persistSettings()
     }
 
-    private func stopEngine(clearState: Bool) {
+    /// Stopper motoren. Med `clearState` slettes motorens tilstandsfil og metadata – ventende
+    /// sletninger flyttes først over i køen på disk, så slettede poster ikke genopstår.
+    private func stopEngine(clearState: Bool, keepPendingDeletes: Bool = true) {
+        if clearState, keepPendingDeletes, let engine {
+            let deletes = SyncPolicy.pendingDeletes(in: engine.state.pendingRecordZoneChanges)
+            if !deletes.isEmpty {
+                settings.queuedChanges = SyncPolicy.merge(settings.queuedChanges, adding: deletes)
+                persistSettings()
+            }
+        }
         engine = nil
         engineDelegate = nil
         isSyncing = false
@@ -497,6 +626,16 @@ final class SyncService: ObservableObject {
         }
     }
 
+    private func handleSentDatabaseChanges(_ sent: CKSyncEngine.Event.SentDatabaseChanges) {
+        for failure in sent.failedZoneSaves {
+            sendHadFailures = true
+            let message = "Kunne ikke oprette iCloud-zonen: \(failure.error.localizedDescription)"
+            syncError = message
+            settings.lastFailureMessage = message
+            persistSettings()
+        }
+    }
+
     private func recreateOwnerZone() {
         guard let engine, let context = modelContainer?.mainContext else { return }
         try? context.delete(model: SyncRecordMetadata.self)
@@ -510,79 +649,148 @@ final class SyncService: ObservableObject {
         let records = changes.modifications
             .map(\.record)
             .filter { $0.recordID.zoneID.zoneName == SyncSchema.zoneName }
+        let pendingDeletes = pendingDeleteNames()
+        var resend: [QueuedChange] = []
 
         // Opskrifter før hændelser, så hændelser kan kobles på deres opskrift.
         for record in records where record.recordType == SyncSchema.recipeType {
+            guard !pendingDeletes.contains(record.recordID.recordName) else { continue }
             storeSystemFields(of: record, in: context)
-            if let snapshot = SyncRecordMapper.recipeSnapshot(from: record) {
-                applyRemote(snapshot, in: context)
+            if let snapshot = SyncRecordMapper.recipeSnapshot(from: record),
+               applyRemote(snapshot, in: context) == .keepLocalAndResend {
+                resend.append(QueuedChange(kind: .save, recordName: record.recordID.recordName))
             }
         }
         for record in records where record.recordType == SyncSchema.cookEventType {
+            guard !pendingDeletes.contains(record.recordID.recordName) else { continue }
             storeSystemFields(of: record, in: context)
-            if let snapshot = SyncRecordMapper.cookEventSnapshot(from: record) {
-                applyRemote(snapshot, in: context)
+            if let snapshot = SyncRecordMapper.cookEventSnapshot(from: record),
+               applyRemote(snapshot, in: context) == .keepLocalAndResend {
+                resend.append(QueuedChange(kind: .save, recordName: record.recordID.recordName))
             }
         }
         for deletion in changes.deletions where deletion.recordID.zoneID.zoneName == SyncSchema.zoneName {
             applyRemoteDeletion(recordName: deletion.recordID.recordName, recordType: deletion.recordType, in: context)
         }
         save(context)
+        // Den lokale kopi var nyere end den hentede: send den, så begge telefoner ender ens.
+        enqueue(resend)
     }
 
     private func handleSentRecordZoneChanges(_ sent: CKSyncEngine.Event.SentRecordZoneChanges, engine: CKSyncEngine) {
         guard let context = modelContainer?.mainContext else { return }
+        var succeeded = Set<String>()
         for record in sent.savedRecords {
             storeSystemFields(of: record, in: context)
+            succeeded.insert(record.recordID.recordName)
         }
         for recordID in sent.deletedRecordIDs {
             deleteMetadata(recordName: recordID.recordName, in: context)
+            succeeded.insert(recordID.recordName)
         }
 
-        var newRecordChanges: [CKSyncEngine.PendingRecordZoneChange] = []
+        var retryNow: [CKSyncEngine.PendingRecordZoneChange] = []
         var newDatabaseChanges: [CKSyncEngine.PendingDatabaseChange] = []
+        var parked: [QueuedChange] = []
+        var parkedPending: [CKSyncEngine.PendingRecordZoneChange] = []
         var shareEnded = false
+        var lastMessage: String?
 
         for failure in sent.failedRecordSaves {
-            let recordID = failure.record.recordID
-            switch failure.error.code {
-            case .serverRecordChanged:
-                guard let serverRecord = failure.error.serverRecord else { continue }
+            let record = failure.record
+            let recordID = record.recordID
+            let action = SyncPolicy.failureAction(for: failure.error.code, isDelete: false, role: settings.role)
+            switch action {
+            case .resolveConflict:
+                guard let serverRecord = failure.error.serverRecord else {
+                    retryNow.append(.saveRecord(recordID))
+                    continue
+                }
                 storeSystemFields(of: serverRecord, in: context)
                 if resolveConflict(serverRecord: serverRecord, in: context) {
-                    newRecordChanges.append(.saveRecord(recordID))
+                    retryNow.append(.saveRecord(recordID))
                 }
-            case .zoneNotFound:
-                if settings.role == .owner {
-                    clearSystemFields(recordName: recordID.recordName, in: context)
-                    newDatabaseChanges.append(.saveZone(CKRecordZone(zoneID: recordID.zoneID)))
-                    newRecordChanges.append(.saveRecord(recordID))
-                } else {
-                    shareEnded = true
-                }
-            case .unknownItem:
+            case .engineRetries:
+                break
+            case .retryNow:
+                retryNow.append(.saveRecord(recordID))
+            case .recreateZoneAndRetry:
                 clearSystemFields(recordName: recordID.recordName, in: context)
-                newRecordChanges.append(.saveRecord(recordID))
-            case .networkFailure, .networkUnavailable, .zoneBusy, .serviceUnavailable,
-                 .notAuthenticated, .operationCancelled, .requestRateLimited:
-                break  // CKSyncEngine prøver selv igen.
-            default:
-                syncError = failure.error.localizedDescription
+                newDatabaseChanges.append(.saveZone(CKRecordZone(zoneID: recordID.zoneID)))
+                retryNow.append(.saveRecord(recordID))
+            case .shareEnded:
+                shareEnded = true
+            case .deletedRemotely:
+                // Posten er slettet af den anden telefon: slet den også her i stedet for at genskabe den.
+                applyRemoteDeletion(recordName: recordID.recordName, recordType: record.recordType, in: context)
+            case .done:
+                break
+            case .park:
+                sendHadFailures = true
+                lastMessage = failure.error.localizedDescription
+                parked.append(QueuedChange(kind: .save, recordName: recordID.recordName))
+                parkedPending.append(.saveRecord(recordID))
+            }
+        }
+
+        for (recordID, error) in sent.failedRecordDeletes {
+            let action = SyncPolicy.failureAction(for: error.code, isDelete: true, role: settings.role)
+            switch action {
+            case .done, .deletedRemotely:
+                deleteMetadata(recordName: recordID.recordName, in: context)
+            case .engineRetries:
+                break
+            case .retryNow, .resolveConflict, .recreateZoneAndRetry:
+                retryNow.append(.deleteRecord(recordID))
+            case .shareEnded:
+                shareEnded = true
+            case .park:
+                sendHadFailures = true
+                lastMessage = error.localizedDescription
+                parked.append(QueuedChange(kind: .delete, recordName: recordID.recordName))
+                parkedPending.append(.deleteRecord(recordID))
             }
         }
 
         save(context)
+
+        // Lykkede poster fjernes fra listen over afviste.
+        if settings.failedChanges.contains(where: { succeeded.contains($0.recordName) }) {
+            settings.failedChanges.removeAll { succeeded.contains($0.recordName) }
+            if settings.failedChanges.isEmpty { settings.lastFailureMessage = nil }
+            persistSettings()
+        }
+
         if shareEnded {
             syncError = "Delingen er stoppet. Opskrifterne er stadig gemt på telefonen."
             becomeOwnerAfterShareEnded()
             return
         }
+        if !parked.isEmpty {
+            // Fjern fra motoren (ingen uendelige forsøg) og gem på disk til næste forsøg.
+            engine.state.remove(pendingRecordZoneChanges: parkedPending)
+            settings.failedChanges = SyncPolicy.merge(settings.failedChanges, adding: parked)
+            if let lastMessage {
+                settings.lastFailureMessage = lastMessage
+            }
+            persistSettings()
+            syncError = failureSummary()
+        }
         if !newDatabaseChanges.isEmpty {
             engine.state.add(pendingDatabaseChanges: newDatabaseChanges)
         }
-        if !newRecordChanges.isEmpty {
-            engine.state.add(pendingRecordZoneChanges: newRecordChanges)
+        if !retryNow.isEmpty {
+            engine.state.add(pendingRecordZoneChanges: retryNow)
         }
+    }
+
+    private func failureSummary() -> String {
+        let count = settings.failedChanges.count
+        let reason = settings.lastFailureMessage.map { " (\($0))" } ?? ""
+        if count == 0 {
+            return settings.lastFailureMessage ?? "Synkroniseringen fejlede."
+        }
+        return "\(count) \(count == 1 ? "post" : "poster") kunne ikke sendes\(reason). Prøver igen senere."
     }
 
     /// Serveren havde en nyere version end den, vi sendte. Nyeste `modifiedAt` vinder.
@@ -593,7 +801,8 @@ final class SyncService: ObservableObject {
             guard let remote = SyncRecordMapper.recipeSnapshot(from: serverRecord),
                   let local = fetchRecipe(remote.id, in: context) else { return false }
             if SyncConflictResolver.remoteWins(localModifiedAt: local.modifiedAt, remoteModifiedAt: remote.modifiedAt) {
-                applyRemote(remote, in: context)
+                remote.apply(to: local)
+                attachWaitingEvents(to: local, in: context)
                 return false
             }
             return true
@@ -601,7 +810,7 @@ final class SyncService: ObservableObject {
             guard let remote = SyncRecordMapper.cookEventSnapshot(from: serverRecord),
                   let local = fetchCookEvent(remote.id, in: context) else { return false }
             if SyncConflictResolver.remoteWins(localModifiedAt: local.modifiedAt, remoteModifiedAt: remote.modifiedAt) {
-                applyRemote(remote, in: context)
+                _ = applyRemote(remote, in: context)
                 return false
             }
             return true
@@ -610,26 +819,30 @@ final class SyncService: ObservableObject {
         }
     }
 
-    func nextBatch(_ sendContext: CKSyncEngine.SendChangesContext, from syncEngine: CKSyncEngine) -> CKSyncEngine.RecordZoneChangeBatch? {
+    func nextBatch(
+        _ sendContext: CKSyncEngine.SendChangesContext,
+        from syncEngine: CKSyncEngine
+    ) async -> CKSyncEngine.RecordZoneChangeBatch? {
         guard syncEngine === engine, let zoneID, let context = modelContainer?.mainContext else { return nil }
         let pending = syncEngine.state.pendingRecordZoneChanges.filter { sendContext.options.scope.contains($0) }
 
-        var recordsToSave: [CKRecord] = []
-        var recordIDsToDelete: [CKRecord.ID] = []
+        // Byg posterne her på main actor; recordProvider slår dem blot op.
+        var records: [CKRecord.ID: CKRecord] = [:]
+        var sendable: [CKSyncEngine.PendingRecordZoneChange] = []
         var stale: [CKSyncEngine.PendingRecordZoneChange] = []
 
         for change in pending {
-            if recordsToSave.count + recordIDsToDelete.count >= Self.maxBatchSize { break }
             switch change {
             case .saveRecord(let recordID):
                 if recordID.zoneID.zoneName == zoneID.zoneName, let record = makeRecord(for: recordID, in: context) {
-                    recordsToSave.append(record)
+                    records[recordID] = record
+                    sendable.append(change)
                 } else {
                     // Posten findes ikke længere lokalt (slettet) – intet at sende.
                     stale.append(change)
                 }
-            case .deleteRecord(let recordID):
-                recordIDsToDelete.append(recordID)
+            case .deleteRecord:
+                sendable.append(change)
             @unknown default:
                 stale.append(change)
             }
@@ -638,12 +851,11 @@ final class SyncService: ObservableObject {
         if !stale.isEmpty {
             syncEngine.state.remove(pendingRecordZoneChanges: stale)
         }
-        guard !recordsToSave.isEmpty || !recordIDsToDelete.isEmpty else { return nil }
-        return CKSyncEngine.RecordZoneChangeBatch(
-            recordsToSave: recordsToSave,
-            recordIDsToDelete: recordIDsToDelete,
-            atomicByZone: false
-        )
+        guard !sendable.isEmpty else { return nil }
+        let provider = records
+        return await CKSyncEngine.RecordZoneChangeBatch(pendingChanges: sendable) { recordID in
+            provider[recordID]
+        }
     }
 
     // MARK: - SwiftData
@@ -669,11 +881,18 @@ final class SyncService: ObservableObject {
         return nil
     }
 
-    private func applyRemote(_ snapshot: RecipeSnapshot, in context: ModelContext) {
+    /// Anvender en hentet opskrift. Kalderen har allerede frasorteret poster med ventende sletning.
+    private func applyRemote(_ snapshot: RecipeSnapshot, in context: ModelContext) -> RemoteApplyDecision {
+        let existing = fetchRecipe(snapshot.id, in: context)
+        let decision = SyncPolicy.remoteApplyDecision(
+            localModifiedAt: existing?.modifiedAt,
+            remoteModifiedAt: snapshot.modifiedAt,
+            hasPendingDelete: false
+        )
         let recipe: Recipe
-        if let existing = fetchRecipe(snapshot.id, in: context) {
+        if let existing {
             recipe = existing
-            if SyncConflictResolver.remoteWins(localModifiedAt: existing.modifiedAt, remoteModifiedAt: snapshot.modifiedAt) {
+            if decision == .applyRemote {
                 snapshot.apply(to: existing)
             }
         } else {
@@ -681,14 +900,21 @@ final class SyncService: ObservableObject {
             context.insert(recipe)
         }
         attachWaitingEvents(to: recipe, in: context)
+        return decision
     }
 
-    private func applyRemote(_ snapshot: CookEventSnapshot, in context: ModelContext) {
+    /// Anvender en hentet hændelse. Kalderen har allerede frasorteret poster med ventende sletning.
+    private func applyRemote(_ snapshot: CookEventSnapshot, in context: ModelContext) -> RemoteApplyDecision {
         let recipe = snapshot.recipeID.flatMap { fetchRecipe($0, in: context) }
-        if let existing = fetchCookEvent(snapshot.id, in: context) {
-            guard SyncConflictResolver.remoteWins(localModifiedAt: existing.modifiedAt, remoteModifiedAt: snapshot.modifiedAt) else {
-                return
-            }
+        let existing = fetchCookEvent(snapshot.id, in: context)
+        let decision = SyncPolicy.remoteApplyDecision(
+            localModifiedAt: existing?.modifiedAt,
+            remoteModifiedAt: snapshot.modifiedAt,
+            hasPendingDelete: false
+        )
+        guard decision == .applyRemote else { return decision }
+
+        if let existing {
             existing.date = snapshot.date
             existing.modifiedAt = snapshot.modifiedAt
             if let recipe {
@@ -709,6 +935,7 @@ final class SyncService: ObservableObject {
             )
             meta.pendingRecipeID = recipeID.uuidString
         }
+        return decision
     }
 
     private func attachWaitingEvents(to recipe: Recipe, in context: ModelContext) {
@@ -723,12 +950,19 @@ final class SyncService: ObservableObject {
         }
     }
 
+    /// Sletter en post lokalt, fordi den er slettet i iCloud. For en opskrift sendes også
+    /// sletning af dens hændelser, så de ikke bliver liggende som forældreløse i iCloud.
     private func applyRemoteDeletion(recordName: String, recordType: CKRecord.RecordType, in context: ModelContext) {
         if let uuid = UUID(uuidString: recordName) {
             switch recordType {
             case SyncSchema.recipeType:
                 if let recipe = fetchRecipe(uuid, in: context) {
-                    context.delete(recipe)  // hændelser slettes via cascade
+                    let eventNames = recipe.cookEvents.map(\.id.uuidString)
+                    context.delete(recipe)  // hændelser slettes lokalt via cascade
+                    for name in eventNames {
+                        deleteMetadata(recordName: name, in: context)
+                    }
+                    enqueue(eventNames.map { QueuedChange(kind: .delete, recordName: $0) })
                 }
             case SyncSchema.cookEventType:
                 if let event = fetchCookEvent(uuid, in: context) {

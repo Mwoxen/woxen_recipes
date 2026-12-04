@@ -8,7 +8,9 @@ Appen deler opskrifter og "lavet"-historik mellem to Apple-ID'er via CloudKit:
 
 Alt herunder kan gøres i en browser og på GitHub – der skal ikke bruges Xcode eller en Mac.
 
-> **Vigtigt:** TestFlight-builds (og App Store) bruger **altid CloudKits Production-miljø**. Skemaet importeres først i Development og skal derefter udrulles til Production (trin 6). Glemmer man det, kan appen ikke gemme noget i iCloud.
+> **Vigtigt:** TestFlight-builds (og App Store) bruger **altid CloudKits Production-miljø**. Skemaet importeres først i Development og skal derefter udrulles til Production (trin 6). Indtil det er gjort, afviser iCloud opskrifterne.
+>
+> Åbner man appen for tidligt, går intet tabt: de afviste poster huskes på telefonen (fanen **Deling** viser "Ikke sendt: N poster") og sendes igen automatisk, næste gang appen åbnes, eller når man trykker **Synkroniser nu**. Det er dog nemmest at udrulle skemaet, før det nye build installeres.
 
 ---
 
@@ -81,7 +83,7 @@ Kør TestFlight-workflowet som normalt, så buildet får de nye rettigheder (iCl
 
 ## Det skal partneren gøre
 
-1. Installer appen via TestFlight (ejeren tilføjer hende som tester i App Store Connect).
+1. Installer appen via TestFlight. Hun er **intern tester**: ejeren tilføjer hende som bruger i App Store Connect med rollen **Developer** og derefter til den interne testgruppe (se `docs/TESTFLIGHT.md`, trin 9b–9d).
 2. Sørg for at være logget ind på iCloud på telefonen (Indstillinger → dit navn).
 3. Tryk på invitationslinket i Beskeder. Telefonen spørger, om linket skal åbnes i **Opskrifter** – tryk **Åbn**.
 4. Appen henter alle opskrifter. Under **Deling** står nu *Rolle: Deltager* og hvem der har delt.
@@ -94,5 +96,8 @@ Vil hun stoppe med at dele: **Deling** → **Forlad husstanden**. Opskrifterne b
 - **"Ikke logget ind på iCloud"**: Log ind under Indstillinger → dit navn, og åbn appen igen.
 - **Intet synkroniseres efter et nyt build**: Tjek at skemaet er udrullet til Production (trin 6).
 - **Invitationen åbner ikke appen**: Tjek at App ID'et har iCloud med CloudKit og den rigtige container (trin 2), og at buildet er lavet efter ændringen.
-- **Log ud af iCloud**: Appen stopper synkroniseringen og glemmer delingen, men opskrifterne på telefonen bevares.
+- **Log ud af iCloud**: Appen stopper synkroniseringen og glemmer delingen, men opskrifterne på telefonen bevares. Sletninger, der ikke nåede at blive sendt, huskes til man logger ind igen.
+- **Partneren har logget ud af iCloud (eller skiftet Apple-ID)**: Hun skal logge ind igen og derefter **åbne invitationslinket igen** (fx i Beskeder) for at komme tilbage i husstanden. Ejeren behøver ikke sende en ny invitation, medmindre delingen er stoppet.
+- **Skiftet til et andet Apple-ID**: Appen sender ikke af sig selv telefonens opskrifter til den nye konto. Under **Deling** står "Ny iCloud-konto" med knappen **Send opskrifterne til denne iCloud-konto**, hvis man ønsker det.
+- **"Ikke sendt: N poster"**: iCloud har afvist nogle ændringer (fx skema ikke udrullet, fuld iCloud-lagerplads eller manglende rettighed). Fejlteksten står under **Synkroniser nu**. Ret årsagen; posterne prøves igen ved næste åbning eller med **Synkroniser nu**.
 - Brug **Synkroniser nu** under **Deling** for at hente ændringer med det samme.
