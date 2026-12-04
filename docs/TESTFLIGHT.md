@@ -239,8 +239,8 @@ slet dem bagefter: `rm -f *.txt`.
    Du kan også starte workflowet ved at pushe et tag, fx `git tag v0.1.0 && git push origin v0.1.0`.
 
 Hver kørsel får automatisk et nyt build-nummer (`<kørselsnummer>.<forsøg>`), så
-du bare kan køre det igen. Loggene og `.ipa`-filen kan hentes under kørslen
-(*Artifacts*) i 7 dage.
+du bare kan køre det igen. Loggene kan hentes under kørslen
+(*Artifacts*) i 7 dage. `.ipa`-filen gemmes bevidst ikke, fordi repoet er offentligt.
 
 **Hvis noget fejler** – kig i loggen for det trin, der er rødt:
 
@@ -327,6 +327,5 @@ Udløbsdatoen for profilen står i loggen under trinnet *Install provisioning pr
 - Er en fil lækket: tilbagekald certifikatet under **Certificates** på
   developer.apple.com og/eller API-nøglen under **Users and Access →
   Integrations** i App Store Connect, og lav nye.
-- `.ipa`-filen, der gemmes som artifact, er offentligt tilgængelig for
-  GitHub-brugere, fordi repoet er offentligt. Den indeholder kun appens kode
-  (ingen hemmeligheder) og kan ikke installeres uden om App Store/TestFlight.
+- Byggeloggene (artifacts) er offentlige, fordi repoet er offentligt. De
+  indeholder Key ID, profilnavn og Team ID, men ingen nøgler eller adgangskoder.
