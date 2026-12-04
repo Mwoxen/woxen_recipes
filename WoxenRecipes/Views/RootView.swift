@@ -17,6 +17,8 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 SyncService.shared.appDidBecomeActive()
+                // Systemet kan have tændt for automatisk skærmlås igen, mens appen var væk.
+                IdleTimerController.reassert()
             }
         }
     }

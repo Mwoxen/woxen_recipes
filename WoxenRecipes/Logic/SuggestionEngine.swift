@@ -12,6 +12,7 @@ struct SuggestionInput: Equatable {
     var isFavorite: Bool
     var createdAt: Date
     /// Alle datoer, hvor retten er lavet (rækkefølgen er ligegyldig).
+    /// Flere datoer på samme kalenderdag tælles som én.
     var cookDates: [Date]
 
     init(
@@ -167,7 +168,11 @@ enum SuggestionEngine {
             // afhænger af, hvilke retter der bliver udelukket.
             let randomValue = Double.random(in: 0..<1, using: &generator)
 
-            let cookDays = recipe.cookDates.map { daysAgo($0) }
+            // Én gang pr. kalenderdag: to registreringer samme dag (fx hvis begge
+            // telefoner trykker "Lavet i dag") tæller som én, så de ikke giver et
+            // kunstigt interval på 1 dag.
+            let uniqueCookDays = Set(recipe.cookDates.map { calendar.startOfDay(for: $0) })
+            let cookDays = uniqueCookDays.map { daysAgo($0) }.sorted()
             // Udeluk retter lavet for nylig (eller med en dato i fremtiden).
             if cookDays.contains(where: { $0 < Weights.excludeIfCookedWithinDays }) {
                 continue

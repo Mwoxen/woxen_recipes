@@ -6,46 +6,55 @@ import SwiftUI
 struct RecipeEditView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    /// Alle opskrifter – bruges til at genbruge eksisterende stavemåde af tags.
+    @Query(sort: \Recipe.title) private var allRecipes: [Recipe]
 
     let recipe: Recipe?
 
-    @State private var title: String
-    @State private var servings: Int
-    @State private var totalMinutes: Int
-    @State private var ingredients: String
-    @State private var steps: String
-    @State private var tagsText: String
-    @State private var notes: String
+    /// Værdierne, da formularen blev åbnet. Bruges til at se, om noget er ændret.
+    private let initial: Draft
+    @State private var draft: Draft
+    @State private var confirmingDiscard = false
 
     init(recipe: Recipe?) {
         self.recipe = recipe
-        _title = State(initialValue: recipe?.title ?? "")
-        _servings = State(initialValue: recipe?.servings ?? 4)
-        _totalMinutes = State(initialValue: recipe?.totalMinutes ?? 30)
-        _ingredients = State(initialValue: recipe?.ingredients ?? "")
-        _steps = State(initialValue: recipe?.steps ?? "")
-        _tagsText = State(initialValue: recipe?.tags.joined(separator: ", ") ?? "")
-        _notes = State(initialValue: recipe?.notes ?? "")
+        // En opskrift, der er slettet imens (fx fra den anden telefon), må ikke læses.
+        let start: Draft
+        if let recipe, !recipe.isDeletedOrDetached {
+            start = Draft(recipe: recipe)
+        } else {
+            start = Draft()
+        }
+        initial = start
+        _draft = State(initialValue: start)
     }
 
     private var trimmedTitle: String {
-        title.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var hasChanges: Bool {
+        draft != initial
     }
 
     var body: some View {
         Form {
             Section {
-                TextField("Titel", text: $title)
+                TextField("Titel", text: $draft.title)
                     .font(.headline)
+            } header: {
+                Text("Titel")
             }
 
             Section {
-                Stepper("Personer: \(servings)", value: $servings, in: 1...20)
-                Stepper("Tid: \(totalMinutes) min", value: $totalMinutes, in: 5...600, step: 5)
+                Stepper("Personer: \(draft.servings)", value: $draft.servings, in: 1...50)
+                Stepper("Tid: \(draft.totalMinutes) min", value: $draft.totalMinutes, in: 5...600, step: 5)
+            } header: {
+                Text("Portioner og tid")
             }
 
             Section {
-                TextEditor(text: $ingredients)
+                TextEditor(text: $draft.ingredients)
                     .frame(minHeight: 140)
             } header: {
                 Text("Ingredienser")
@@ -54,7 +63,7 @@ struct RecipeEditView: View {
             }
 
             Section {
-                TextEditor(text: $steps)
+                TextEditor(text: $draft.steps)
                     .frame(minHeight: 180)
             } header: {
                 Text("Fremgangsmåde")
@@ -63,7 +72,7 @@ struct RecipeEditView: View {
             }
 
             Section {
-                TextField("fx Pasta, Hverdag", text: $tagsText)
+                TextField("fx Pasta, Hverdag", text: $draft.tagsText)
                     .textInputAutocapitalization(.words)
             } header: {
                 Text("Tags")
@@ -72,15 +81,23 @@ struct RecipeEditView: View {
             }
 
             Section("Noter") {
-                TextEditor(text: $notes)
+                TextEditor(text: $draft.notes)
                     .frame(minHeight: 80)
             }
         }
         .navigationTitle(recipe == nil ? "Ny opskrift" : "Rediger")
         .navigationBarTitleDisplayMode(.inline)
+        // Med ændringer kan sheetet ikke trækkes ned; "Annuller" spørger i stedet.
+        .interactiveDismissDisabled(hasChanges)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button("Annuller") { dismiss() }
+                Button("Annuller") {
+                    if hasChanges {
+                        confirmingDiscard = true
+                    } else {
+                        dismiss()
+                    }
+                }
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Gem") {
@@ -90,24 +107,81 @@ struct RecipeEditView: View {
                 .disabled(trimmedTitle.isEmpty)
             }
         }
+        .confirmationDialog("Kassér ændringer?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
+            Button("Kassér", role: .destructive) {
+                dismiss()
+            }
+            Button("Fortsæt redigering", role: .cancel) {}
+        }
     }
 
+    // MARK: - Gem
+
     private func save() {
-        let target: Recipe
         if let recipe {
-            target = recipe
+            // Uændret (eller slettet imens): rør ikke ved opskriften, så en nyere ændring
+            // fra den anden telefon ikke overskrives ("nyeste vinder").
+            guard !recipe.isDeletedOrDetached, hasChanges else { return }
+            if apply(to: recipe) {
+                recipe.modifiedAt = .now
+                SyncService.shared.didSave(recipe: recipe)
+            }
         } else {
-            target = Recipe()
-            context.insert(target)
+            let newRecipe = Recipe()
+            context.insert(newRecipe)
+            _ = apply(to: newRecipe)
+            SyncService.shared.didSave(recipe: newRecipe)
         }
-        target.title = trimmedTitle
-        target.servings = servings
-        target.totalMinutes = totalMinutes
-        target.ingredients = ingredients
-        target.steps = steps
-        target.tags = Recipe.parseTags(tagsText)
-        target.notes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
-        target.modifiedAt = .now
-        SyncService.shared.didSave(recipe: target)
+    }
+
+    /// Sætter kun de felter, der faktisk er ændret. Returnerer sand, hvis noget blev ændret.
+    private func apply(to target: Recipe) -> Bool {
+        var changed = false
+        func assign<Value: Equatable>(_ keyPath: ReferenceWritableKeyPath<Recipe, Value>, _ value: Value) {
+            guard target[keyPath: keyPath] != value else { return }
+            target[keyPath: keyPath] = value
+            changed = true
+        }
+        assign(\.title, trimmedTitle)
+        assign(\.servings, draft.servings)
+        assign(\.totalMinutes, draft.totalMinutes)
+        assign(\.ingredients, draft.ingredients)
+        assign(\.steps, draft.steps)
+        assign(\.tags, enteredTags(excluding: target))
+        assign(\.notes, draft.notes.trimmingCharacters(in: .whitespacesAndNewlines))
+        return changed
+    }
+
+    /// De indtastede tags, hvor hvert tag får samme stavemåde som et eksisterende tag
+    /// på en anden opskrift, hvis de kun adskiller sig i store/små bogstaver.
+    private func enteredTags(excluding target: Recipe) -> [String] {
+        let ownID = target.id
+        let existing = allRecipes
+            .filter { !$0.isDeletedOrDetached && $0.id != ownID }
+            .flatMap(\.tags)
+        return Recipe.canonicalTags(Recipe.parseTags(draft.tagsText), existing: existing)
+    }
+}
+
+/// Formularens værdier. `Equatable`, så vi kan se, om noget er ændret.
+private struct Draft: Equatable {
+    var title = ""
+    var servings = 4
+    var totalMinutes = 30
+    var ingredients = ""
+    var steps = ""
+    var tagsText = ""
+    var notes = ""
+
+    init() {}
+
+    init(recipe: Recipe) {
+        title = recipe.title
+        servings = recipe.servings
+        totalMinutes = recipe.totalMinutes
+        ingredients = recipe.ingredients
+        steps = recipe.steps
+        tagsText = recipe.tags.joined(separator: ", ")
+        notes = recipe.notes
     }
 }

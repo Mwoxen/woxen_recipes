@@ -11,15 +11,25 @@ struct RecipeListView: View {
     @State private var recipesPendingDeletion: [Recipe] = []
     @AppStorage("recipeSort") private var sort: RecipeSort = .name
 
+    /// Opskrifter, der stadig findes (en slettet opskrift kan nå at stå i listen et øjeblik).
+    private var liveRecipes: [Recipe] {
+        recipes.filter { !$0.isDeletedOrDetached }
+    }
+
+    /// Tags på tværs af opskrifter uden dubletter (uanset store/små bogstaver).
     private var allTags: [String] {
-        Array(Set(recipes.flatMap(\.tags))).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        Recipe.uniqueTags(liveRecipes.flatMap(\.tags))
     }
 
     private var filteredRecipes: [Recipe] {
-        recipes.filter { recipe in
-            let tagMatches = selectedTag.map { recipe.tags.contains($0) } ?? true
+        liveRecipes.filter { recipe in
+            let tagMatches = selectedTag.map { recipe.hasTag($0) } ?? true
             return tagMatches && recipe.matches(searchText)
         }
+    }
+
+    private var isSearching: Bool {
+        !searchText.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
     private var sortedRecipes: [Recipe] {
@@ -36,6 +46,9 @@ struct RecipeListView: View {
                 }
             }
             .navigationTitle("Opskrifter")
+            .onChange(of: allTags) { _, tags in
+                updateSelectedTag(for: tags)
+            }
             .navigationDestination(for: Recipe.self) { recipe in
                 RecipeDetailView(recipe: recipe)
             }
@@ -114,7 +127,43 @@ struct RecipeListView: View {
         .animation(reduceMotion ? nil : .smooth, value: sort)
         .overlay {
             if filteredRecipes.isEmpty {
-                ContentUnavailableView.search(text: searchText)
+                if !isSearching, let selectedTag {
+                    tagFilterEmptyState(tag: selectedTag)
+                } else {
+                    ContentUnavailableView.search(text: searchText)
+                }
+            }
+        }
+    }
+
+    /// Listen er tom alene på grund af tag-filteret.
+    private func tagFilterEmptyState(tag: String) -> some View {
+        ContentUnavailableView {
+            Label("Ingen opskrifter med \"\(tag)\"", systemImage: "tag")
+        } description: {
+            Text("Ingen opskrifter har dette tag lige nu.")
+        } actions: {
+            Button("Ryd filter") {
+                withAnimation(reduceMotion ? nil : .snappy) {
+                    selectedTag = nil
+                }
+            }
+            .buttonStyle(.borderedProminent)
+        }
+    }
+
+    /// Når tags ændres (opskrift slettet/redigeret, eller ændring fra den anden telefon):
+    /// nulstil filteret, hvis det valgte tag ikke længere findes, eller følg en ny stavemåde.
+    private func updateSelectedTag(for tags: [String]) {
+        guard let current = selectedTag else { return }
+        let key = Recipe.tagKey(current)
+        if let match = tags.first(where: { Recipe.tagKey($0) == key }) {
+            if match != current {
+                selectedTag = match
+            }
+        } else {
+            withAnimation(reduceMotion ? nil : .snappy) {
+                selectedTag = nil
             }
         }
     }

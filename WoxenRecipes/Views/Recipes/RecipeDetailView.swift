@@ -1,6 +1,5 @@
 import SwiftData
 import SwiftUI
-import UIKit
 
 struct RecipeDetailView: View {
     @Environment(\.modelContext) private var context
@@ -10,6 +9,8 @@ struct RecipeDetailView: View {
     @State private var justCooked = false
     /// Valgt antal personer til skalering. Gemmes ikke; `nil` = opskriftens eget antal.
     @State private var chosenServings: Int?
+    /// Sand mens denne visning holder skærmen tændt (så acquire/release altid parres).
+    @State private var holdsIdleTimer = false
 
     private var displayedServings: Int {
         chosenServings ?? recipe.servings
@@ -36,6 +37,16 @@ struct RecipeDetailView: View {
     }
 
     var body: some View {
+        // Opskriften kan være slettet, mens den står her (i en anden fane eller fra den
+        // anden telefon). Så må dens felter ikke læses.
+        if recipe.isDeletedOrDetached {
+            ContentUnavailableView("Opskriften er slettet", systemImage: "trash")
+        } else {
+            detail
+        }
+    }
+
+    private var detail: some View {
         List {
             Section {
                 Stepper(value: servingsBinding, in: 1...50) {
@@ -89,6 +100,10 @@ struct RecipeDetailView: View {
                 } header: {
                     Text("Fremgangsmåde")
                         .fontDesign(.rounded)
+                } footer: {
+                    if isScaled {
+                        Text("Mængder i fremgangsmåden er ikke omregnet.")
+                    }
                 }
             }
 
@@ -141,9 +156,18 @@ struct RecipeDetailView: View {
             // Opskriften er redigeret: start forfra fra det nye antal personer.
             chosenServings = nil
         }
-        // Skærmen slukker ikke, mens man laver mad.
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        // Skærmen slukker ikke, mens man laver mad. Slippes også, hvis opskriften slettes,
+        // fordi visningen så forsvinder.
+        .onAppear {
+            guard !holdsIdleTimer else { return }
+            holdsIdleTimer = true
+            IdleTimerController.acquire()
+        }
+        .onDisappear {
+            guard holdsIdleTimer else { return }
+            holdsIdleTimer = false
+            IdleTimerController.release()
+        }
     }
 
     private var lastCookedText: String {

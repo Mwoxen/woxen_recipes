@@ -9,10 +9,15 @@ struct HistoryView: View {
     @State private var showingLogMeal = false
     @State private var registeredCount = 0
 
+    /// Hændelser, der stadig findes (en slettet hændelse må ikke læses).
+    private var liveEvents: [CookEvent] {
+        events.filter { !$0.isDeletedOrDetached }
+    }
+
     var body: some View {
         NavigationStack {
             Group {
-                if events.isEmpty {
+                if liveEvents.isEmpty {
                     emptyState
                 } else {
                     historyList
@@ -86,7 +91,8 @@ struct HistoryView: View {
 
     @ViewBuilder
     private func row(for event: CookEvent) -> some View {
-        if let recipe = event.recipe {
+        // Opskriften kan være slettet (lokalt eller fra den anden telefon) – læs den så ikke.
+        if let recipe = event.recipe, !recipe.isDeletedOrDetached {
             NavigationLink(value: recipe) {
                 HistoryRowView(title: recipe.title, tags: recipe.tags, isDeleted: false)
             }
@@ -107,7 +113,7 @@ struct HistoryView: View {
     private var daySections: [DaySection] {
         let calendar = Calendar.current
         var result: [DaySection] = []
-        for event in events {
+        for event in liveEvents {
             let day = calendar.startOfDay(for: event.date)
             if let last = result.last, last.day == day {
                 result[result.count - 1].events.append(event)
@@ -136,7 +142,7 @@ struct HistoryView: View {
 
     private var mealsLast30DaysText: String {
         let cutoff = Calendar.current.date(byAdding: .day, value: -30, to: .now) ?? .now
-        let count = events.filter { $0.date >= cutoff }.count
+        let count = liveEvents.filter { $0.date >= cutoff }.count
         return count == 1 ? "1 måltid de sidste 30 dage" : "\(count) måltider de sidste 30 dage"
     }
 

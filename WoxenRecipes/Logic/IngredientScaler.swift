@@ -9,17 +9,16 @@ import Foundation
 /// - brøker: "1/2 tsk", blandede tal: "1 1/2 dl", "1½ dl", "1 ½ dl"
 /// - unicode-brøker: ½ ¼ ¾ ⅓ ⅔
 /// - intervaller: "2-3 fed", "2 – 3 fed"
+/// - et indledende "ca." / "ca" / "cirka" og punkttegn (- • * ·), fx "- ca. 2 spsk" -> "- ca. 4 spsk"
+/// - hårdt mellemrum (U+00A0) som almindeligt mellemrum
 ///
-/// Linjer uden et tal i starten returneres uændret, og alt efter mængden bevares som det er.
+/// Linjer uden et tal i starten returneres uændret, og alt før og efter mængden bevares som det er.
 enum IngredientScaler {
     static func scale(_ line: String, by factor: Double) -> String {
         guard factor.isFinite, factor > 0, factor != 1 else { return line }
 
         let chars = Array(line)
-        var start = 0
-        while start < chars.count, chars[start] == " " || chars[start] == "\t" {
-            start += 1
-        }
+        let start = quantityStart(chars)
 
         guard let first = parseQuantity(chars, from: start) else { return line }
 
@@ -28,15 +27,9 @@ enum IngredientScaler {
         var end = first.end
 
         // Interval, fx "2-3" eller "2 – 3".
-        var dashIndex = end
-        while dashIndex < chars.count, chars[dashIndex] == " " {
-            dashIndex += 1
-        }
+        let dashIndex = skipSpaces(chars, from: end)
         if dashIndex < chars.count, rangeDashes.contains(chars[dashIndex]) {
-            var secondStart = dashIndex + 1
-            while secondStart < chars.count, chars[secondStart] == " " {
-                secondStart += 1
-            }
+            let secondStart = skipSpaces(chars, from: dashIndex + 1)
             if let second = parseQuantity(chars, from: secondStart) {
                 separator = String(chars[end..<secondStart])
                 quantities.append(second)
@@ -54,7 +47,9 @@ enum IngredientScaler {
 
     // MARK: - Formatering
 
-    /// Formaterer et tal på dansk: komma som decimaltegn, højst 2 decimaler, uden overflødige nuller.
+    /// Formaterer et tal på dansk: komma som decimaltegn, uden overflødige nuller.
+    /// Afrunding efter størrelse: fra 10 og op hele tal (133,33 -> "133"), fra 1 højst
+    /// 1 decimal (1,67 -> "1,7"), under 1 højst 2 decimaler (0,667 -> "0,67").
     /// Med `preferFractions` vises ¼ ⅓ ½ ⅔ ¾ som brøktegn, fx 1,5 -> "1½".
     static func format(_ value: Double, preferFractions: Bool = false) -> String {
         guard value.isFinite, value > 0 else { return "0" }
@@ -74,15 +69,31 @@ enum IngredientScaler {
             }
         }
 
-        var hundredths = Int((value * 100).rounded())
-        if hundredths == 0 {
-            hundredths = 1  // Aldrig "0" for en positiv mængde.
+        let decimalCount: Int
+        if value >= 10 {
+            decimalCount = 0
+        } else if value >= 1 {
+            decimalCount = 1
+        } else {
+            decimalCount = 2
         }
-        let wholePart = hundredths / 100
-        let remainder = hundredths % 100
+        var unitsPerWhole = 1
+        for _ in 0..<decimalCount {
+            unitsPerWhole *= 10
+        }
+
+        var units = Int((value * Double(unitsPerWhole)).rounded())
+        if units == 0 {
+            units = 1  // Aldrig "0" for en positiv mængde.
+        }
+        let wholePart = units / unitsPerWhole
+        let remainder = units % unitsPerWhole
         guard remainder != 0 else { return String(wholePart) }
 
-        var decimals = remainder < 10 ? "0\(remainder)" : String(remainder)
+        var decimals = String(remainder)
+        while decimals.count < decimalCount {
+            decimals = "0" + decimals
+        }
         while decimals.hasSuffix("0") {
             decimals.removeLast()
         }
@@ -100,6 +111,44 @@ enum IngredientScaler {
     }
 
     private static let rangeDashes: Set<Character> = ["-", "–", "—"]
+
+    /// Punkttegn, der kan stå foran mængden, fx "- 2 æg" eller "• 400 g mel".
+    private static let bullets: Set<Character> = ["-", "•", "*", "·"]
+
+    /// Ord for "omtrent", der kan stå foran mængden. Skal efterfølges af mellemrum.
+    /// Længste først, så "ca." vælges frem for "ca".
+    private static let approximationWords = ["cirka", "ca.", "ca"]
+
+    /// Mellemrum, tabulator og hårdt mellemrum (U+00A0).
+    private static func isSpace(_ character: Character) -> Bool {
+        character == " " || character == "\t" || character == "\u{00A0}"
+    }
+
+    private static func skipSpaces(_ chars: [Character], from index: Int) -> Int {
+        var i = index
+        while i < chars.count, isSpace(chars[i]) {
+            i += 1
+        }
+        return i
+    }
+
+    /// Indekset, hvor mængden begynder: efter indledende mellemrum, et evt. punkttegn
+    /// og et evt. "ca." / "ca" / "cirka". Alt før indekset bevares uændret.
+    private static func quantityStart(_ chars: [Character]) -> Int {
+        var i = skipSpaces(chars, from: 0)
+        if i < chars.count, bullets.contains(chars[i]) {
+            i = skipSpaces(chars, from: i + 1)
+        }
+        for word in approximationWords {
+            let end = i + word.count
+            guard end < chars.count, isSpace(chars[end]) else { continue }
+            if String(chars[i..<end]).lowercased() == word {
+                i = skipSpaces(chars, from: end)
+                break
+            }
+        }
+        return i
+    }
 
     private static let unicodeFractions: [Character: Double] = [
         "½": 0.5,
@@ -177,10 +226,7 @@ enum IngredientScaler {
         }
 
         // "1 ½" eller "1 1/2"
-        var k = i
-        while k < chars.count, chars[k] == " " {
-            k += 1
-        }
+        let k = skipSpaces(chars, from: i)
         if k > i, k < chars.count {
             if let fraction = unicodeFractions[chars[k]] {
                 return Quantity(value: whole + fraction, end: k + 1, usedFraction: true)
