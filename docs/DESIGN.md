@@ -42,7 +42,7 @@ Bygger på Apples designprincipper (apple-design) og ui-ux-pro-max' prioriterede
 - Synlige etiketter (sektionsoverskrifter) – placeholder er aldrig eneste etiket.
 - Hjælpetekst i sektionsfoden (fx "Én ingrediens pr. linje").
 - Validering inline: "Gem" er deaktiveret, indtil titlen er udfyldt.
-- Tilgivelse: lukker man et sheet med ændringer, spørges der "Kassér ændringer?". Sletning af en opskrift (påvirker begge telefoner) bekræftes med `confirmationDialog`; andre handlinger kræver ingen bekræftelse.
+- Tilgivelse: har et sheet ændringer, kan det ikke swipes væk, og "Annuller" spørger "Kassér ændringer?". Sletning af en opskrift (påvirker begge telefoner) bekræftes med `confirmationDialog`; andre handlinger kræver ingen bekræftelse.
 
 ## 7. Materialer og dybde
 - Brug systemets gennemsigtige navigations- og fanebjælker (standard) – indhold scroller under dem.
