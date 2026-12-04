@@ -84,15 +84,16 @@ Tre faner nederst (fanerne kommer i fase 3; fase 1 har kun Opskrifter):
 
 ## 7. Faser
 
-| Fase | Indhold | Færdig når |
+| Fase | Indhold | Status |
 |---|---|---|
-| 0 | XcodeGen-projekt, GitHub Actions-build | Appen bygger på runneren ✅ når første build er grønt |
-| 1 | Datamodel, opret/rediger/slet, liste, detalje, søgning, tags | Vi kan gemme, finde og læse en opskrift |
-| 2 | Signering og TestFlight fra GitHub Actions | Appen ligger på begge telefoner |
-| 3 | Faner, "Lavet i dag", historik | Historikken fyldes op |
-| 4 | iCloud-sync og deling | En opskrift oprettet på den ene telefon dukker op på den anden |
-| 5 | Forslagsmotor med tests | Fornuftige forslag med begrundelse |
-| 6 | Pynt: app-ikon, skalering af portioner | Klar til daglig brug |
+| 0 | XcodeGen-projekt, GitHub Actions-build | ✅ Bygger og tester i CI |
+| 1 | Datamodel, opret/rediger/slet, liste, detalje, søgning, tags | ✅ |
+| 2 | Signering og TestFlight fra GitHub Actions | ✅ Workflow klar – kræver engangsopsætning (docs/TESTFLIGHT.md) |
+| 3 | Faner, "Lavet i dag", historik, sortering | ✅ |
+| 4 | iCloud-sync og deling | ✅ Kode klar – kræver CloudKit-opsætning (docs/ICLOUD.md) og test på to telefoner |
+| 5 | Forslagsmotor med tests | ✅ |
+| 6 | Pynt: app-ikon, skalering af portioner | ✅ |
+| 7 | På telefonerne: TestFlight-opsætning, CloudKit-skema, invitation, test af sync | ⏳ Kræver dig |
 
 TestFlight (fase 2) rykkes frem, så vi kan prøve appen på telefonen tidligt.
 
