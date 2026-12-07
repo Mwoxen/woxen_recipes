@@ -26,7 +26,7 @@ appstoreconnect.apple.com:
    - Klik **Download API Key** → du får `AuthKey_XXXXXXXXXX.p8`. **Kan kun downloades én gang.**
 
 ## Trin 3 – CloudKit-token (5 min)
-icloud.developer.apple.com → log ind → kontomenuen øverst til højre → **Manage Tokens** → **Management Tokens** → **+** → navn `GitHub schema` → **Create** → kopiér tokenet med det samme (vises kun én gang).
+icloud.developer.apple.com → log ind → klik på pilen ved dit navn øverst til højre (eller menu-ikonet ≡) → **Settings** → **Tokens** → **Management Tokens** → **+** → navn `GitHub schema` → opret → kopiér tokenet med det samme (vises kun én gang, gælder et år).
 
 ## Trin 4 – GitHub Secrets (5 min)
 GitHub → repoet → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**. Opret 5:

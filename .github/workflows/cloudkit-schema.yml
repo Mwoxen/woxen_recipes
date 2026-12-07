@@ -39,15 +39,10 @@ jobs:
           if [ -z "$APPLE_TEAM_ID" ]; then echo "::error::Secret APPLE_TEAM_ID mangler"; missing=1; fi
           exit $missing
 
-      - name: Save management token
-        env:
-          CLOUDKIT_MANAGEMENT_TOKEN: ${{ secrets.CLOUDKIT_MANAGEMENT_TOKEN }}
-        run: |
-          # Tokenet gives som argument (ikke via prompt) og gemmes i ~/.config/cktool. Udskrives aldrig.
-          xcrun cktool save-token "$CLOUDKIT_MANAGEMENT_TOKEN" --type management --method file --force > /dev/null
-
       - name: Validate schema
         env:
+          # cktool læser tokenet fra denne miljøvariabel. Det udskrives aldrig.
+          CLOUDKIT_MANAGEMENT_TOKEN: ${{ secrets.CLOUDKIT_MANAGEMENT_TOKEN }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           xcrun cktool validate-schema \
@@ -59,6 +54,7 @@ jobs:
       - name: Import schema (Development)
         if: ${{ !inputs.validate-only }}
         env:
+          CLOUDKIT_MANAGEMENT_TOKEN: ${{ secrets.CLOUDKIT_MANAGEMENT_TOKEN }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           xcrun cktool import-schema \
@@ -66,7 +62,3 @@ jobs:
             --container-id "$CONTAINER_ID" \
             --environment development \
             --file "$SCHEMA_FILE"
-
-      - name: Remove token
-        if: always()
-        run: rm -rf ~/.config/cktool

@@ -35,7 +35,7 @@ Når App ID'ets funktioner ændres, bliver eksisterende provisioning-profiler ug
 ## 3. Opret et CloudKit management-token
 
 1. Gå til [icloud.developer.apple.com](https://icloud.developer.apple.com) (CloudKit Console) og log ind med udviklerkontoen.
-2. Klik på dit navn/kontoikonet øverst til højre → **Manage Tokens** (eller **Settings → Tokens**).
+2. Klik på pilen ved dit navn øverst til højre (eller menu-ikonet ≡) → **Settings** → **Tokens**.
 3. Under **Management Tokens**: tryk **+** / **Create Token**, giv det navnet `GitHub schema` og opret det.
 4. Kopiér tokenet med det samme – det vises kun én gang.
 
