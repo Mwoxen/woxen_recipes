@@ -8,6 +8,9 @@ telefonerne ét klik i GitHub.
 
 Workflowet ligger i `.github/workflows/testflight.yml`.
 
+> **Uden Git Bash:** Trin 2, 4 og 7 kan i stedet klares i browseren med GitHub Codespaces og scriptet
+> `ci/setup-signing.sh` – se `docs/GUIDE-FASE7.md`. Det er den anbefalede vej.
+
 > **Repoet er offentligt.** Certifikater, nøgler og adgangskoder må aldrig
 > committes. De gemmes kun som GitHub Secrets (trin 7) og i en sikker mappe
 > uden for repoet.
