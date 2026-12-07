@@ -32,6 +32,10 @@ Alt herunder kan gøres i en browser og på GitHub – der skal ikke bruges Xcod
 
 Når App ID'ets funktioner ændres, bliver eksisterende provisioning-profiler ugyldige. TestFlight-workflowet laver selv en ny profil ved hvert build, så der skal ikke gøres mere.
 
+## 3–5. Skemaet
+
+Nemmest: opret posttyperne i hånden i CloudKit Console som beskrevet i `docs/GUIDE-FASE7.md`, trin 3, og spring til trin 6 herunder. Alternativt (management-token + workflow):
+
 ## 3. Opret et CloudKit management-token
 
 1. Gå til [icloud.developer.apple.com](https://icloud.developer.apple.com) (CloudKit Console) og log ind med udviklerkontoen.

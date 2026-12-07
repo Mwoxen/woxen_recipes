@@ -25,42 +25,62 @@ appstoreconnect.apple.com:
    - Notér **Issuer ID** (står over tabellen) og nøglens **Key ID**.
    - Klik **Download API Key** → du får `AuthKey_XXXXXXXXXX.p8`. **Kan kun downloades én gang.**
 
-## Trin 3 – CloudKit-token (5 min)
-icloud.developer.apple.com → log ind → klik på pilen ved dit navn øverst til højre (eller menu-ikonet ≡) → **Settings** → **Tokens** → **Management Tokens** → **+** → navn `GitHub schema` → opret → kopiér tokenet med det samme (vises kun én gang, gælder et år).
+## Trin 3 – CloudKit-skema i hånden (10 min)
+icloud.developer.apple.com → **CloudKit Database** → vælg `iCloud.dk.woxen.recipes` → miljø **Development** → **Schema** → **Record Types** → **+**.
+Feltnavne staves præcis som her (store/små bogstaver betyder noget).
+
+**Recipe**
+
+| Felt | Type |
+|---|---|
+| `title` | String |
+| `servings` | Int(64) |
+| `totalMinutes` | Int(64) |
+| `ingredients` | String |
+| `steps` | String |
+| `tags` | String List |
+| `notes` | String |
+| `isFavorite` | Int(64) |
+| `createdAt` | Date/Time |
+| `modifiedAt` | Date/Time |
+
+**CookEvent**
+
+| Felt | Type |
+|---|---|
+| `date` | Date/Time |
+| `recipeID` | String |
+| `modifiedAt` | Date/Time |
+
+Gem begge, og tryk derefter **Deploy Schema Changes…** → **Production**.
+(Alternativt kan workflowet *CloudKit schema* importere `CloudKit/schema.ckdb` med et management-token, men det afviste Apples nye token-format ved første forsøg.)
 
 ## Trin 4 – GitHub Secrets (5 min)
-GitHub → repoet → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**. Opret 5:
+GitHub → repoet → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**. Opret 3:
 
 | Navn | Værdi |
 |---|---|
 | `ASC_KEY_ID` | Key ID fra trin 2 |
 | `ASC_ISSUER_ID` | Issuer ID fra trin 2 |
 | `ASC_PRIVATE_KEY` | Åbn `AuthKey_XXXX.p8` i Notesblok, markér alt (Ctrl+A), kopiér og indsæt – inkl. linjerne `-----BEGIN PRIVATE KEY-----` og `-----END PRIVATE KEY-----` |
-| `APPLE_TEAM_ID` | Team ID fra trin 1 |
-| `CLOUDKIT_MANAGEMENT_TOKEN` | tokenet fra trin 3 |
 
 Slet derefter `.p8`-filen fra din Downloads-mappe (eller gem den i en password-manager).
 
-## Trin 5 – CloudKit-skema (10 min)
-1. GitHub → **Actions** → **CloudKit schema** → **Run workflow** → flueben i **Kun validér** → **Run workflow**. Skal blive grøn.
-2. Kør igen **uden** flueben → importerer skemaet til Development.
-3. icloud.developer.apple.com → **CloudKit Database** → vælg `iCloud.dk.woxen.recipes` → tjek under **Record Types** at `Recipe` og `CookEvent` findes → **Deploy Schema Changes…** → bekræft til **Production**.
-
-## Trin 6 – Byg til TestFlight (15 min)
+## Trin 5 – Byg til TestFlight (15 min)
 GitHub → **Actions** → **TestFlight** → **Run workflow** (lad Xcode-feltet stå tomt) → **Run workflow**.
 Grøn = sendt til Apple. Buildet dukker op i App Store Connect → **TestFlight** efter 5–30 min.
 Bliver den rød: send fejlen fra loggen til Claude.
 
-## Trin 7 – TestFlight på begge telefoner (15 min)
+## Trin 6 – TestFlight på begge telefoner (15 min)
 1. App Store Connect → **Users and Access** → **+** → din hustrus navn og Apple ID-e-mail, rolle **Developer** → **Invite**. Hun accepterer fra mailen.
 2. **Apps** → **Opskrifter** → **TestFlight** → **Internal Testing** → **+** → gruppe `Familien`, flueben ved **Enable automatic distribution** → **Create** → tilføj jer begge.
 3. Installér appen **TestFlight** fra App Store på begge telefoner → åbn invitationen → **Install**.
 
-## Trin 8 – Del opskrifterne (5 min)
+## Trin 7 – Del opskrifterne (5 min)
 1. Du: åbn Opskrifter → fanen **Deling** → tjek *iCloud: Forbundet* → **Inviter til husstanden** → send via Beskeder til din hustru.
 2. Hun: tryk på linket → **Åbn** i Opskrifter → under **Deling** står *Rolle: Deltager*.
 
-## Trin 9 – Test (10 min)
+## Trin 8 – Test (10 min)
 - [ ] Opret en opskrift på din telefon → den dukker op hos hende (evt. tryk **Synkroniser nu** under Deling).
 - [ ] Hun retter den → rettelsen dukker op hos dig.
 - [ ] "Lavet i dag" på den ene → vises i Historik på den anden.
@@ -69,7 +89,7 @@ Bliver den rød: send fejlen fra loggen til Claude.
 - [ ] **Deling** viser ikke "Ikke sendt: N poster".
 
 ## Godt at vide
-- **Nye versioner:** kør trin 6 igen. TestFlight-builds udløber efter 90 dage.
+- **Nye versioner:** kør trin 5 igen. TestFlight-builds udløber efter 90 dage.
 - **Mails fra Apple:** ved hvert build laves og tilbagekaldes et certifikat, så du kan få en mail om det. Det er forventet. Allerede installerede builds påvirkes ikke.
 - **"Apple tillader ikke flere distributionscertifikater":** Apple tillader kun få ad gangen. Har dine andre apps brugt nogle, så tilbagekald et ubrugt under **Certificates** på developer.apple.com – eller et efterladt certifikat fra et afbrudt build.
 - **"iCloud-containeren er ikke knyttet til App ID'et":** trin 1.3 mangler.
