@@ -30,7 +30,7 @@ Alt herunder kan gøres i en browser og på GitHub – der skal ikke bruges Xcod
 4. Sæt flueben ved **Push Notifications** (bruges til at give besked, når den anden telefon har ændret noget). Der skal ikke laves push-certifikat.
 5. Tryk **Save** og bekræft.
 
-Når App ID'ets funktioner ændres, bliver eksisterende provisioning-profiler ugyldige. Lav en ny App Store-profil (eller lad TestFlight-workflowet hente en ny automatisk), før næste build.
+Når App ID'ets funktioner ændres, bliver eksisterende provisioning-profiler ugyldige. Lav en ny App Store-profil (`docs/TESTFLIGHT.md` trin 5) og opdatér secret'en `APPSTORE_PROVISIONING_PROFILE_BASE64`, før næste build.
 
 ## 3. Opret et CloudKit management-token
 
