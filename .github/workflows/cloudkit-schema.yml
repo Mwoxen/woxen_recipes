@@ -53,7 +53,7 @@ jobs:
           TOKEN=$(printf '%s' "$CLOUDKIT_MANAGEMENT_TOKEN" | tr -d ' \r\n\t')
           TEAM=$(printf '%s' "$APPLE_TEAM_ID" | tr -d ' \r\n\t')
           echo "::add-mask::$TOKEN"
-          echo "Team ID har ${#TEAM} tegn (skal være 10). Token har ${#TOKEN} tegn."
+          echo "::notice title=Secrets::Team ID har ${#TEAM} tegn (skal være 10). Token har ${#TOKEN} tegn."
           # Fejl vises som annotation, så de kan læses uden at åbne loggen.
           report() {
             local title=$1 file=$2
