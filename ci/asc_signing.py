@@ -151,7 +151,7 @@ def ensure_bundle_id(client: Client, identifier: str, name: str) -> str:
 
 
 def ensure_capabilities(client: Client, bundle_id: str) -> None:
-    existing = client.call("GET", f"/bundleIds/{bundle_id}/bundleIdCapabilities?limit=200")
+    existing = client.call("GET", f"/bundleIds/{bundle_id}/bundleIdCapabilities")
     have = {item["attributes"]["capabilityType"] for item in existing.get("data", [])}
     wanted = {
         "ICLOUD": [{"key": "ICLOUD_VERSION", "options": [{"key": "XCODE_6"}]}],
