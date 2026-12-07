@@ -100,12 +100,7 @@ TestFlight (fase 2) rykkes frem, så vi kan prøve appen på telefonen tidligt.
 ## 8. Byg og installation uden Mac
 
 1. Ved hvert push bygger GitHub Actions appen til simulatoren og fanger kompileringsfejl.
-2. Fase 2 tilføjer et workflow, der signerer, arkiverer og uploader til TestFlight. Det kræver engangsopsætning:
-   - **App ID** `dk.woxen.recipes` med iCloud (CloudKit) slået til, og iCloud-container `iCloud.dk.woxen.recipes`
-   - **Apple Distribution-certifikat** (laves med `openssl` på Windows/Linux, uden Mac) og en **App Store-provisioning profile**
-   - **App Store Connect API-nøgle** til upload
-   - **App i App Store Connect** + TestFlight-gruppe med os begge
-   - Alt gemmes som GitHub Secrets, aldrig i koden
+2. TestFlight-workflowet signerer automatisk via en App Store Connect API-nøgle: det laver selv certifikat og profil ved hvert build og fjerner dem igen. Eneste manuelle skridt er iCloud-containeren på developer.apple.com. Se `docs/GUIDE-FASE7.md`.
 
 ## 9. Risici
 

@@ -9,5 +9,3 @@ build/
 # Claude Code agent-worktrees
 .claude/worktrees/
 
-# Hemmelige signeringsfiler (ci/setup-signing.sh)
-signing/

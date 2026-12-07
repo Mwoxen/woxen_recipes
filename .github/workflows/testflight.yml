@@ -1,16 +1,16 @@
 name: TestFlight
 
 # Signed Release build -> .ipa -> upload to App Store Connect (TestFlight).
-# One-time setup of certificates, profile, API key and secrets: docs/TESTFLIGHT.md
+# Signing is automatic: the App Store Connect API key creates a fresh certificate and
+# App Store profile for each run, and revokes/deletes them again afterwards (ci/asc_signing.py).
+# Setup guide: docs/GUIDE-FASE7.md
 #
 # Required repository secrets:
-#   APPLE_DISTRIBUTION_CERTIFICATE_BASE64    base64 of the Apple Distribution .p12
-#   APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD  password of the .p12
-#   APPSTORE_PROVISIONING_PROFILE_BASE64     base64 of the App Store Connect .mobileprovision
-#   ASC_KEY_ID                               App Store Connect API key ID
-#   ASC_ISSUER_ID                            App Store Connect API issuer ID
-#   ASC_PRIVATE_KEY_BASE64                   base64 of AuthKey_<KEY_ID>.p8
-# The team ID is read from the provisioning profile.
+#   ASC_KEY_ID        App Store Connect API key ID (key role: Admin)
+#   ASC_ISSUER_ID     App Store Connect API issuer ID
+#   ASC_PRIVATE_KEY   the text of AuthKey_<KEY_ID>.p8 (open it in Notepad and paste everything)
+# One-time manual step: the iCloud container iCloud.dk.woxen.recipes must exist and be
+# attached to the App ID on developer.apple.com (Apple's API cannot do that).
 
 on:
   workflow_dispatch:
@@ -59,18 +59,14 @@ jobs:
 
       - name: Check that all secrets are set
         env:
-          APPLE_DISTRIBUTION_CERTIFICATE_BASE64: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_BASE64 }}
-          APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD }}
-          APPSTORE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPSTORE_PROVISIONING_PROFILE_BASE64 }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY || secrets.ASC_PRIVATE_KEY_BASE64 }}
         run: |
           missing=0
-          for name in APPLE_DISTRIBUTION_CERTIFICATE_BASE64 APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD \
-                      APPSTORE_PROVISIONING_PROFILE_BASE64 ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY_BASE64; do
+          for name in ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY; do
             if [ -z "${!name}" ]; then
-              echo "::error::Missing repository secret: $name (see docs/TESTFLIGHT.md)"
+              echo "::error::Missing repository secret: $name (see docs/GUIDE-FASE7.md)"
               missing=1
             fi
           done
@@ -90,96 +86,92 @@ jobs:
       - name: Verify that only the app target is archived
         run: python3 -I ci/check_archive_scheme.py "WoxenRecipes.xcodeproj/xcshareddata/xcschemes/$SCHEME.xcscheme" "$APP_TARGET"
 
-      - name: Import signing certificate into a temporary keychain
+      - name: Create certificate and profile via App Store Connect API
         env:
-          P12_BASE64: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_BASE64 }}
-          P12_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY || secrets.ASC_PRIVATE_KEY_BASE64 }}
+          OPENSSL: /usr/bin/openssl
+        run: |
+          echo "SIGNING_DIR=$RUNNER_TEMP/signing" >> "$GITHUB_ENV"
+          python3 -I ci/asc_signing.py prepare \
+            --bundle-id "$BUNDLE_ID" \
+            --app-name "Opskrifter" \
+            --profile-name "Opskrifter CI ${{ github.run_id }}-${{ github.run_attempt }}" \
+            --out "$RUNNER_TEMP/signing"
+
+      - name: Import certificate into a temporary keychain
         run: |
           set -euo pipefail
-          P12_PATH="$RUNNER_TEMP/distribution.p12"
-          # Strip stray whitespace/CR from copy-pasting on Windows.
-          printf '%s' "$P12_BASE64" | tr -d ' \r\n' | base64 --decode > "$P12_PATH"
+          cd "$SIGNING_DIR"
+          # macOS' own openssl (LibreSSL) writes .p12 in the format the keychain always accepts.
+          /usr/bin/openssl x509 -inform DER -in distribution.cer -out distribution.pem
+          P12_PASSWORD=$(/usr/bin/openssl rand -hex 24)
+          /usr/bin/openssl pkcs12 -export -inkey distribution.key -in distribution.pem \
+            -name "Apple Distribution" -out distribution.p12 -passout "pass:$P12_PASSWORD"
 
-          KEYCHAIN_PASSWORD=$(openssl rand -base64 32)
+          KEYCHAIN_PASSWORD=$(/usr/bin/openssl rand -hex 32)
           echo "::add-mask::$KEYCHAIN_PASSWORD"
-
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          # Lock after 6 hours instead of the default 5 minutes; no lock on sleep.
           security set-keychain-settings -ut 21600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
 
-          # Apple WWDR G3 intermediate, needed to build the trust chain for
-          # "Apple Distribution" certificates. Usually already on the image.
-          if curl -fsSL --retry 3 -o "$RUNNER_TEMP/AppleWWDRCAG3.cer" \
+          # Apple WWDR G3 intermediate, needed for the "Apple Distribution" trust chain.
+          if curl -fsSL --retry 3 -o "$SIGNING_DIR/AppleWWDRCAG3.cer" \
                https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer; then
-            security import "$RUNNER_TEMP/AppleWWDRCAG3.cer" -k "$KEYCHAIN_PATH" \
+            security import "$SIGNING_DIR/AppleWWDRCAG3.cer" -k "$KEYCHAIN_PATH" \
               || echo "::warning::Could not import Apple WWDR G3 certificate"
           else
             echo "::warning::Could not download Apple WWDR G3 certificate"
           fi
 
-          # -A: allow all apps to use the key (no UI prompt on the runner).
-          security import "$P12_PATH" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
-          rm -f "$P12_PATH"
-
-          # Let codesign use the private key without a password prompt.
+          security import distribution.p12 -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          rm -f distribution.p12 distribution.key
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
             -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" > /dev/null
-
-          # Put the temporary keychain first in the search list, keep the others.
           security list-keychains -d user -s "$KEYCHAIN_PATH" \
             $(security list-keychains -d user | tr -d '"')
 
-          echo "Code signing identities in the temporary keychain:"
           security find-identity -v -p codesigning "$KEYCHAIN_PATH"
           if ! security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep -q '"Apple Distribution: '; then
-            echo "::error::No valid 'Apple Distribution' identity found. Check the .p12 (certificate + private key) and its password."
+            echo "::error::No valid 'Apple Distribution' identity in the keychain."
             exit 1
           fi
 
       - name: Install provisioning profile
-        env:
-          PROFILE_BASE64: ${{ secrets.APPSTORE_PROVISIONING_PROFILE_BASE64 }}
         run: |
           set -euo pipefail
-          PROFILE_FILE="$RUNNER_TEMP/profile.mobileprovision"
-          PROFILE_PLIST="$RUNNER_TEMP/profile.plist"
-          printf '%s' "$PROFILE_BASE64" | tr -d ' \r\n' | base64 --decode > "$PROFILE_FILE"
+          PROFILE_FILE="$SIGNING_DIR/profile.mobileprovision"
+          PROFILE_PLIST="$SIGNING_DIR/profile.plist"
           security cms -D -i "$PROFILE_FILE" > "$PROFILE_PLIST"
 
           pb() { /usr/libexec/PlistBuddy -c "Print :$1" "$PROFILE_PLIST"; }
           PROFILE_UUID=$(pb UUID)
           PROFILE_NAME=$(pb Name)
           TEAM_ID=$(pb TeamIdentifier:0)
-          APP_IDENTIFIER=$(pb Entitlements:application-identifier)
-          EXPIRES=$(pb ExpirationDate)
-          echo "Profile: '$PROFILE_NAME' ($PROFILE_UUID), app id $APP_IDENTIFIER, expires $EXPIRES"
-
-          if [ "$APP_IDENTIFIER" != "$TEAM_ID.$BUNDLE_ID" ]; then
-            echo "::error::Profile is for '$APP_IDENTIFIER', expected '$TEAM_ID.$BUNDLE_ID'."
-            exit 1
-          fi
-          # App Store profiles have no device list; development/ad hoc profiles do.
-          if /usr/libexec/PlistBuddy -c "Print :ProvisionedDevices" "$PROFILE_PLIST" > /dev/null 2>&1; then
-            echo "::error::This is a development or ad hoc profile. Create a 'App Store Connect' distribution profile."
-            exit 1
-          fi
+          echo "Profile: '$PROFILE_NAME' ($PROFILE_UUID), app id $(pb Entitlements:application-identifier)"
+          echo "Team ID: $TEAM_ID"
           echo "Profile entitlements:"
           pb Entitlements
 
-          # Xcode 16+ reads profiles from UserData; older Xcode from MobileDevice. Install in both.
+          CONTAINER="iCloud.$BUNDLE_ID"
+          if ! pb "Entitlements:com.apple.developer.icloud-container-identifiers" 2>/dev/null | grep -q "$CONTAINER"; then
+            echo "::error::iCloud-containeren $CONTAINER er ikke knyttet til App ID'et $BUNDLE_ID. Gør det på developer.apple.com (docs/GUIDE-FASE7.md, trin 1) og kør igen."
+            exit 1
+          fi
+
           for dir in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" \
                      "$HOME/Library/MobileDevice/Provisioning Profiles"; do
             mkdir -p "$dir"
             cp "$PROFILE_FILE" "$dir/$PROFILE_UUID.mobileprovision"
           done
-          rm -f "$PROFILE_FILE"
 
           {
             echo "PROFILE_UUID=$PROFILE_UUID"
             echo "PROFILE_NAME=$PROFILE_NAME"
             echo "TEAM_ID=$TEAM_ID"
           } >> "$GITHUB_ENV"
+          echo "Team ID (bruges som secret APPLE_TEAM_ID til CloudKit-skemaet): \`$TEAM_ID\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Archive
         run: |
@@ -228,13 +220,20 @@ jobs:
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY || secrets.ASC_PRIVATE_KEY_BASE64 }}
         run: |
           set -euo pipefail
           # altool looks for the key as AuthKey_<KEY_ID>.p8 in ~/.appstoreconnect/private_keys.
           KEY_DIR="$HOME/.appstoreconnect/private_keys"
           mkdir -p "$KEY_DIR"
-          ( umask 077; printf '%s' "$ASC_PRIVATE_KEY_BASE64" | tr -d ' \r\n' | base64 --decode > "$KEY_DIR/AuthKey_${ASC_KEY_ID}.p8" )
+          (
+            umask 077
+            if printf '%s' "$ASC_PRIVATE_KEY" | grep -q "BEGIN PRIVATE KEY"; then
+              printf '%s\n' "$ASC_PRIVATE_KEY" | tr -d '\r' > "$KEY_DIR/AuthKey_${ASC_KEY_ID}.p8"
+            else
+              printf '%s' "$ASC_PRIVATE_KEY" | tr -d ' \r\n' | base64 --decode > "$KEY_DIR/AuthKey_${ASC_KEY_ID}.p8"
+            fi
+          )
           xcrun altool --upload-app \
             --type ios \
             --file "$IPA_PATH" \
@@ -260,14 +259,26 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+      - name: Revoke certificate and delete profile
+        if: always()
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY || secrets.ASC_PRIVATE_KEY_BASE64 }}
+          OPENSSL: /usr/bin/openssl
+        run: |
+          if [ -n "${SIGNING_DIR:-}" ]; then
+            python3 -I ci/asc_signing.py cleanup --out "$SIGNING_DIR" || echo "::warning::Cleanup via API failed"
+          fi
+
       - name: Clean up keychain, profile and API key
         if: always()
         run: |
           security delete-keychain "$KEYCHAIN_PATH" 2>/dev/null || true
-          rm -f "$RUNNER_TEMP/distribution.p12" "$RUNNER_TEMP/profile.mobileprovision" \
-                "$RUNNER_TEMP/profile.plist" "$RUNNER_TEMP/AppleWWDRCAG3.cer"
+          [ -n "${SIGNING_DIR:-}" ] && rm -rf "$SIGNING_DIR"
           if [ -n "${PROFILE_UUID:-}" ]; then
             rm -f "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$PROFILE_UUID.mobileprovision" \
                   "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
           fi
           rm -rf "$HOME/.appstoreconnect/private_keys"
+          true

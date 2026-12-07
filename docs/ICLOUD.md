@@ -30,7 +30,7 @@ Alt herunder kan gøres i en browser og på GitHub – der skal ikke bruges Xcod
 4. Sæt flueben ved **Push Notifications** (bruges til at give besked, når den anden telefon har ændret noget). Der skal ikke laves push-certifikat.
 5. Tryk **Save** og bekræft.
 
-Når App ID'ets funktioner ændres, bliver eksisterende provisioning-profiler ugyldige. Lav en ny App Store-profil (`docs/TESTFLIGHT.md` trin 5) og opdatér secret'en `APPSTORE_PROVISIONING_PROFILE_BASE64`, før næste build.
+Når App ID'ets funktioner ændres, bliver eksisterende provisioning-profiler ugyldige. TestFlight-workflowet laver selv en ny profil ved hvert build, så der skal ikke gøres mere.
 
 ## 3. Opret et CloudKit management-token
 
@@ -48,9 +48,7 @@ På GitHub: repoet → **Settings** → **Secrets and variables** → **Actions*
 | Navn | Værdi |
 |---|---|
 | `CLOUDKIT_MANAGEMENT_TOKEN` | Tokenet fra trin 3 |
-| `APPLE_TEAM_ID` | Team-ID'et (10 tegn), se [developer.apple.com/account](https://developer.apple.com/account) → **Membership details** |
-
-`APPLE_TEAM_ID` findes måske allerede, hvis TestFlight-workflowet er sat op.
+| `APPLE_TEAM_ID` | Team-ID'et (10 tegn), se [developer.apple.com/account](https://developer.apple.com/account) → **Membership details** (står også i TestFlight-kørslens opsummering) |
 
 ## 5. Importér skemaet til Development
 
@@ -83,7 +81,7 @@ Kør TestFlight-workflowet som normalt, så buildet får de nye rettigheder (iCl
 
 ## Det skal partneren gøre
 
-1. Installer appen via TestFlight. Hun er **intern tester**: ejeren tilføjer hende som bruger i App Store Connect med rollen **Developer** og derefter til den interne testgruppe (se `docs/TESTFLIGHT.md`, trin 9b–9d).
+1. Installer appen via TestFlight. Hun er **intern tester**: ejeren tilføjer hende som bruger i App Store Connect med rollen **Developer** og derefter til den interne testgruppe (se `docs/GUIDE-FASE7.md`, trin 7).
 2. Sørg for at være logget ind på iCloud på telefonen (Indstillinger → dit navn).
 3. Tryk på invitationslinket i Beskeder. Telefonen spørger, om linket skal åbnes i **Opskrifter** – tryk **Åbn**.
 4. Appen henter alle opskrifter. Under **Deling** står nu *Rolle: Deltager* og hvem der har delt.
