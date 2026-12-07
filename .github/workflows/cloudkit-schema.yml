@@ -39,26 +39,43 @@ jobs:
           if [ -z "$APPLE_TEAM_ID" ]; then echo "::error::Secret APPLE_TEAM_ID mangler"; missing=1; fi
           exit $missing
 
-      - name: Validate schema
+      - name: Select Xcode
+        run: bash ci/select_xcode.sh
+
+      - name: Validate and import schema
         env:
           # cktool læser tokenet fra denne miljøvariabel. Det udskrives aldrig.
           CLOUDKIT_MANAGEMENT_TOKEN: ${{ secrets.CLOUDKIT_MANAGEMENT_TOKEN }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          VALIDATE_ONLY: ${{ inputs.validate-only }}
         run: |
-          xcrun cktool validate-schema \
-            --team-id "$APPLE_TEAM_ID" \
-            --container-id "$CONTAINER_ID" \
-            --environment development \
-            --file "$SCHEMA_FILE"
-
-      - name: Import schema (Development)
-        if: ${{ !inputs.validate-only }}
-        env:
-          CLOUDKIT_MANAGEMENT_TOKEN: ${{ secrets.CLOUDKIT_MANAGEMENT_TOKEN }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          xcrun cktool import-schema \
-            --team-id "$APPLE_TEAM_ID" \
-            --container-id "$CONTAINER_ID" \
-            --environment development \
-            --file "$SCHEMA_FILE"
+          echo "::add-mask::$CLOUDKIT_MANAGEMENT_TOKEN"
+          # Fejl vises som annotation, så de kan læses uden at åbne loggen.
+          report() {
+            local title=$1 file=$2
+            local text
+            text=$(sed -e 's/%/%25/g' "$file" | awk '{printf "%s%%0A", $0}')
+            echo "::error title=$title::$text"
+          }
+          run_cktool() {
+            local action=$1
+            if ! xcrun cktool "$action" \
+                --team-id "$APPLE_TEAM_ID" \
+                --container-id "$CONTAINER_ID" \
+                --environment development \
+                --file "$SCHEMA_FILE" > "$RUNNER_TEMP/out.txt" 2>&1; then
+              cat "$RUNNER_TEMP/out.txt"
+              report "cktool $action fejlede" "$RUNNER_TEMP/out.txt"
+              xcrun cktool "$action" --help > "$RUNNER_TEMP/help.txt" 2>&1 || true
+              report "cktool $action --help" "$RUNNER_TEMP/help.txt"
+              exit 1
+            fi
+            cat "$RUNNER_TEMP/out.txt"
+          }
+          xcrun cktool --version || true
+          run_cktool validate-schema
+          echo "Skemaet er gyldigt."
+          if [ "$VALIDATE_ONLY" != "true" ]; then
+            run_cktool import-schema
+            echo "Skemaet er importeret til Development. Udrul det nu til Production i CloudKit Console."
+          fi
