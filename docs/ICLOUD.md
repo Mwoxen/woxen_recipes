@@ -103,3 +103,14 @@ Vil hun stoppe med at dele: **Deling** → **Forlad husstanden**. Opskrifterne b
 - **Skiftet til et andet Apple-ID**: Appen sender ikke af sig selv telefonens opskrifter til den nye konto. Under **Deling** står "Ny iCloud-konto" med knappen **Send opskrifterne til denne iCloud-konto**, hvis man ønsker det.
 - **"Ikke sendt: N poster"**: iCloud har afvist nogle ændringer (fx skema ikke udrullet, fuld iCloud-lagerplads eller manglende rettighed). Fejlteksten står under **Synkroniser nu**. Ret årsagen; posterne prøves igen ved næste åbning eller med **Synkroniser nu**.
 - Brug **Synkroniser nu** under **Deling** for at hente ændringer med det samme.
+
+## Første deling: `cloudkit.share` i skemaet
+
+Production-skemaet kan ikke få nye record types fra appen, og `cloudkit.share` kan ikke oprettes i hånden i CloudKit Console. Første gang skal det derfor ske sådan:
+
+1. Sæt `CLOUDKIT_ENVIRONMENT: Development` i `project.yml`, og push. Det giver et nyt TestFlight-build, hvor Deling-fanen viser *iCloud-miljø: Udvikling (midlertidigt)*.
+2. Installér buildet, og tryk **Inviter til husstanden** i Deling-fanen. Delingen oprettes i Development, og `cloudkit.share` oprettes automatisk. Delingsarket kan bare lukkes.
+3. CloudKit Console → `iCloud.dk.woxen.recipes` → **Development** → **Deploy Schema Changes…** → **Production**.
+4. Sæt `CLOUDKIT_ENVIRONMENT: Production` igen, og push. Installér det nye build, og del derefter rigtigt.
+
+Hvert miljø har sin egen synkroniseringstilstand på telefonen (`Sync` og `Sync-Development`), så skiftet blander ikke tokens sammen. Data i Development er kun testdata.
