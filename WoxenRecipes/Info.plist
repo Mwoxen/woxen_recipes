@@ -6,6 +6,8 @@
 	<true/>
 	<key>CloudKitContainerIdentifier</key>
 	<string>iCloud.$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CloudKitEnvironment</key>
+	<string>$(CLOUDKIT_ENVIRONMENT)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>UIBackgroundModes</key>

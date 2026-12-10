@@ -29,6 +29,11 @@ enum SyncEnvironment {
 
     static var isSyncAllowed: Bool { disabledReason == nil }
 
+    /// iCloud-miljøet appen er bygget til ("Production" eller "Development"), fra Info.plist.
+    static var cloudKitEnvironment: String {
+        Bundle.main.object(forInfoDictionaryKey: "CloudKitEnvironment") as? String ?? "Production"
+    }
+
     /// Fra Info.plist-nøglen `CloudKitContainerIdentifier`, ellers "iCloud." + bundle-id.
     static var containerIdentifier: String {
         if let value = Bundle.main.object(forInfoDictionaryKey: "CloudKitContainerIdentifier") as? String,

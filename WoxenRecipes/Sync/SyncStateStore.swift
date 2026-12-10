@@ -65,7 +65,10 @@ struct SyncStateStore {
             let base = (try? FileManager.default.url(
                 for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
             )) ?? FileManager.default.temporaryDirectory
-            self.directory = base.appendingPathComponent("Sync", isDirectory: true)
+            // Hvert iCloud-miljø har sin egen tilstand, så et midlertidigt Development-build
+            // ikke blander sine ændrings-tokens med Production.
+            let name = SyncEnvironment.cloudKitEnvironment == "Development" ? "Sync-Development" : "Sync"
+            self.directory = base.appendingPathComponent(name, isDirectory: true)
         }
     }
 

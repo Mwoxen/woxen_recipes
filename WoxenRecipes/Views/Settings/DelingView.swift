@@ -38,6 +38,9 @@ struct DelingView: View {
             LabeledContent("iCloud", value: sync.status.text)
             LabeledContent("Rolle", value: roleText)
             LabeledContent("Sidst synkroniseret", value: lastSyncText)
+            if SyncEnvironment.cloudKitEnvironment == "Development" {
+                LabeledContent("iCloud-miljø", value: "Udvikling (midlertidigt)")
+            }
             if sync.failedRecordCount > 0 {
                 LabeledContent("Ikke sendt", value: failedText)
             }

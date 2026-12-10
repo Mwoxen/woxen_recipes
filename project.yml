@@ -29,6 +29,9 @@ targets:
         INFOPLIST_FILE: WoxenRecipes/Info.plist
         # iCloud/CloudKit + push. Ignoreres i CI-simulatorbuilds (CODE_SIGNING_ALLOWED=NO)
         CODE_SIGN_ENTITLEMENTS: WoxenRecipes/WoxenRecipes.entitlements
+        # iCloud-miljø: Production til almindelig brug. Development kun midlertidigt, når
+        # skemaet skal udvides (fx første deling opretter cloudkit.share) – se docs/ICLOUD.md.
+        CLOUDKIT_ENVIRONMENT: Development
         INFOPLIST_KEY_CFBundleDisplayName: Opskrifter
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
