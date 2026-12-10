@@ -27,6 +27,7 @@ Apples API kan ikke oprette iCloud-containere eller knytte dem til et App ID. De
 ## Versionsnumre
 - Build-nummer: `<kørselsnummer>.<forsøg>` – tælles automatisk op.
 - Versionsnummer: `MARKETING_VERSION` i `project.yml`. Et tag `v*` starter også workflowet, men ændrer ikke versionsnummeret.
+- Workflowet starter også automatisk ved hvert push til udviklingsgrenen, der ændrer app-koden (`WoxenRecipes/`, `project.yml`, `ci/`). Ændringer i dokumentation giver ikke et nyt build.
 
 ## Fejlfinding
 | Fejl | Løsning |

@@ -22,6 +22,14 @@ on:
   push:
     tags:
       - "v*"
+    # Every push that changes the app itself also produces a new TestFlight build.
+    branches:
+      - claude/gallant-newton-oqrdqz
+    paths:
+      - "WoxenRecipes/**"
+      - "project.yml"
+      - "ci/**"
+      - ".github/workflows/testflight.yml"
 
 # Never run two uploads at the same time.
 concurrency:
